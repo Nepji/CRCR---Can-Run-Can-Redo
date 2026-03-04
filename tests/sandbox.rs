@@ -1,0 +1,28 @@
+//! Real sandboxes: every test is `#[ignore]`. Run them outside any other sandbox.
+mod sandbox {
+    mod launch {
+        mod cleanup;
+        mod join;
+        mod once;
+        mod open;
+        mod replaced;
+    }
+    mod limits {
+        mod no_net;
+        mod no_share;
+    }
+    mod access {
+        mod grant;
+    }
+    mod windows {
+        mod replace;
+    }
+    mod hostile {
+        mod channel;
+        mod kernel;
+        mod network;
+        mod pins;
+        mod sound;
+        mod take_out;
+    }
+}

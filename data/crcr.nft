@@ -1,0 +1,16 @@
+table inet crcr {
+  set closed4 { type ipv4_addr; flags interval; auto-merge
+    elements = { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24,
+                 192.168.0.0/16, 198.18.0.0/15, 224.0.0.0/3 {HOST4} }
+  }
+  set closed6 { type ipv6_addr; flags interval; auto-merge
+    elements = { fc00::/7, fe80::/10, fec0::/10, ff00::/8, ::ffff:0:0/96, 64:ff9b::/96 {HOST6} }
+  }
+  chain out { type filter hook output priority 0; policy accept;
+    oifname "lo" accept
+    {DNS}
+    icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert, nd-router-solicit } accept
+    ip daddr @closed4 counter reject with icmpx admin-prohibited
+    ip6 daddr @closed6 counter reject with icmpx admin-prohibited
+  }
+}

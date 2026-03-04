@@ -1,0 +1,23 @@
+[package]
+name = "crcr"
+version = "0.0.0" # the real one is in VERSION
+edition = "2024"
+rust-version = "1.101"
+publish = false
+
+[dependencies]
+lexopt = "=0.3.2"
+libc = "=0.2.192"
+rustix = { version = "=1.1.7", features = ["event", "fs", "net", "pipe", "process", "stdio", "system", "termios", "thread"] }
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = "=1.0.157"
+toml = "=1.2.3"
+
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.cargo]
+unused_dependencies = "allow" # until task 0031: later tasks use the rest
+
+[profile.release]
+strip = true
