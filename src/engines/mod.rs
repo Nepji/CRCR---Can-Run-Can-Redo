@@ -1,8 +1,17 @@
+mod find;
 pub mod native;
 pub mod proton;
 pub mod wine;
-use crate::error::{Error, Result};
+use crate::error::{Args, Error, Kind, Result};
+use crate::names::encode_path;
+use crate::policy::forbidden::{io_failed, typed, unresolved};
+use find::Places;
+use rustix::fs::OFlags;
 use std::ffi::OsString;
+use std::fs::OpenOptions;
+use std::io::Read;
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Engine {
@@ -26,10 +35,109 @@ pub struct Parts {
     pub needs_display: bool,
     pub needs_xwayland: bool,
 }
+/// Wine, then every Proton in the order of ADR 2.7; `native` is not in the list.
 pub fn installed() -> Result<Vec<Installed>> {
-    Err(Error::not_built())
+    Ok(find::installed_in(&Places::load()?))
 }
-/// Rule 6 of ADR 2.3.
-pub fn choose(_file: &Path, _asked: Option<&str>, _folder: Option<&str>) -> Result<Installed> {
-    Err(Error::not_built())
+/// The installed engine for `wine`, `proton` or `proton:NAME`; `source` says who chose it.
+pub fn resolve(name: &str, source: &str) -> Result<Installed> {
+    pick(name, source, &installed()?)
 }
+/// Rule 6 of ADR 2.3. The caller adds `folder` to `engine_choice`.
+pub fn choose(file: &Path, asked: Option<&str>, folder: Option<&str>) -> Result<Installed> {
+    choose_in(file, asked, folder, installed)
+}
+
+/// `installed` is asked for Windows files only.
+fn choose_in(
+    file: &Path,
+    asked: Option<&str>,
+    folder: Option<&str>,
+    installed: impl FnOnce() -> Result<Vec<Installed>>,
+) -> Result<Installed> {
+    let file = &typed(file);
+    let wrong = |engine: &str| refused("engine_wrong", vec![("engine", engine.into())]);
+    let not_a_file = || refused("not_a_file", vec![("path", encode_path(file))]);
+    // Non-blocking: a FIFO must not hang the command.
+    let flags = OFlags::NONBLOCK | OFlags::NOCTTY;
+    let opened = OpenOptions::new()
+        .read(true)
+        .custom_flags(flags.bits() as i32)
+        .open(file);
+    let opened = opened.map_err(|error| match error.raw_os_error() {
+        // A socket or a device without a driver.
+        Some(libc::ENXIO | libc::ENODEV) => not_a_file(),
+        _ => unresolved(file, error),
+    })?;
+    let meta = opened.metadata().map_err(|error| io_failed(file, error))?;
+    if !meta.is_file() {
+        return Err(not_a_file());
+    }
+    let mut start = Vec::new();
+    let read = opened.take(4).read_to_end(&mut start);
+    read.map_err(|error| io_failed(file, error))?;
+
+    let name = file.file_name().unwrap_or_default().as_bytes();
+    let name = name.to_ascii_lowercase();
+    let exe = name.ends_with(b".exe");
+    if !exe && !name.ends_with(b".msi") && !name.ends_with(b".bat") {
+        let linux = start == b"\x7fELF" || start.starts_with(b"#!");
+        if !linux || asked.is_some() {
+            return Err(wrong(asked.unwrap_or("native")));
+        }
+        if meta.permissions().mode() & 0o111 == 0 {
+            return Err(refused("not_executable", vec![("file", encode_path(file))]));
+        }
+        return Ok(Installed {
+            engine: Engine::Native,
+            folder: PathBuf::new(),
+        });
+    }
+    let all = installed()?;
+    let chosen = match (asked, folder) {
+        (Some(name), _) => pick(name, "--engine", &all)?,
+        (None, Some(name)) => pick(name, "tags.toml", &all)?,
+        (None, None) if all.is_empty() => return Err(missing("Wine or Proton", "default")),
+        (None, None) => {
+            pick("wine", "default", &all).or_else(|_| pick("proton", "default", &all))?
+        }
+    };
+    match &chosen.engine {
+        Engine::Proton(name) if !exe => Err(wrong(&format!("proton:{name}"))),
+        _ => Ok(chosen),
+    }
+}
+
+/// Never another engine than the one named.
+fn pick(name: &str, source: &str, all: &[Installed]) -> Result<Installed> {
+    let fits = |one: &&Installed| match &one.engine {
+        Engine::Wine => name == "wine",
+        Engine::Proton(own) => name == "proton" || name.strip_prefix("proton:") == Some(own),
+        Engine::Native => false,
+    };
+    let found: Vec<&Installed> = all.iter().filter(fits).collect();
+    match found[..] {
+        [] => Err(missing(name, source)),
+        [one] => Ok(one.clone()),
+        _ => {
+            let names = found.iter().filter_map(|one| match &one.engine {
+                Engine::Proton(name) => Some(name.as_str()),
+                _ => None,
+            });
+            let names = names.collect::<Vec<_>>().join(", ");
+            Err(refused("engine_choice", vec![("names", names)]))
+        }
+    }
+}
+
+fn missing(engine: &str, source: &str) -> Error {
+    let args = vec![("engine", engine.into()), ("source", source.into())];
+    refused("engine_missing", args)
+}
+
+fn refused(code: &'static str, args: Args) -> Error {
+    Error::new(Kind::Refused, code, args)
+}
+
+#[cfg(test)]
+mod tests;
