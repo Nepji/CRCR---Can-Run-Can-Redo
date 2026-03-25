@@ -11,10 +11,13 @@ use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
+/// A place on the walk; `true` for a link.
+pub(super) type Passed = Vec<(PathBuf, bool)>;
+
 /// Resolves as far as the disk allows and keeps the rest of the text; dangling links count too.
-/// `None` if the path leads nowhere. Also the real location of every link passed
-/// and every folder reached by `..`.
-pub(super) fn follow(path: &Path) -> Result<(Option<PathBuf>, Vec<PathBuf>)> {
+/// `None` if the path leads nowhere. Also the real location of every link passed (`true`)
+/// and every folder reached by `..` (`false`), in the order of the walk.
+pub(super) fn follow(path: &Path) -> Result<(Option<PathBuf>, Passed)> {
     let parts = |path: &Path| -> Vec<OsString> { path.iter().rev().map(OsString::from).collect() };
     let mut left = parts(path);
     let mut done = PathBuf::from("/");
@@ -27,7 +30,7 @@ pub(super) fn follow(path: &Path) -> Result<(Option<PathBuf>, Vec<PathBuf>)> {
         if part == ".." {
             done.pop();
             // A link in place of the folder left here would move the `..`.
-            closed.push(done.clone());
+            closed.push((done.clone(), false));
             continue;
         }
         // No file system has such a name.
@@ -39,7 +42,7 @@ pub(super) fn follow(path: &Path) -> Result<(Option<PathBuf>, Vec<PathBuf>)> {
             // An absolute text starts with the part `/`, which replaces `done`.
             Ok(text) => {
                 links += 1;
-                closed.push(next);
+                closed.push((next, true));
                 // More than the kernel, as links in the home path use some up: this only closes more.
                 if links > 80 {
                     return Ok((None, closed));

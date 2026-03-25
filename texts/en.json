@@ -43,7 +43,7 @@
   "once_missing": "The installed bubblewrap cannot make a throwaway layer. Nothing was started.",
   "use_run": "'{file}' is a program. Put it into a sandbox and use: crcr run",
   "no_viewer": "No viewer for this type can run inside a sandbox: {reason}.",
-  "out_done": "Copied: {n}. These files are still untrusted.",
+  "out_done": "Copied to '{folder}': {n}. These files are still untrusted.",
   "out_refused": "'{file}' cannot be copied: {reason}. Nothing was copied.",
   "silent": "This program runs without sound: {reason}.",
   "gpu_software": "Graphics are drawn by the processor, so games will be slow: {reason}.",

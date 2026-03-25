@@ -9,6 +9,7 @@ use std::time::Duration;
 
 mod links;
 mod places;
+mod sandboxed;
 
 pub(crate) struct Tmp(PathBuf);
 

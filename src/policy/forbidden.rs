@@ -120,6 +120,11 @@ pub(crate) fn check_in(
         other => other.map_err(|error| unresolved(&typed, error))?,
     };
     step();
+    // The links come from the same walk as the result they are trusted for.
+    let (end, passed) = follow(&typed)?;
+    if end.as_ref() != Some(&real) {
+        return Err(io_failed(&typed, "it changed while it was checked"));
+    }
     if purpose == Purpose::SandboxRoot && root.is_some_and(|root| root != real) {
         return Err(io_failed(&typed, "the folder was replaced"));
     }
@@ -144,6 +149,13 @@ pub(crate) fn check_in(
     let places = collect(host, home, &real, purpose, root)?;
     if let Some(reason) = verdict(&real, kind, purpose, &places) {
         return Err(refused(reason));
+    }
+    for (link, _) in passed.iter().filter(|(_, is_link)| *is_link) {
+        if sandboxed(link, host.roots.iter().map(PathBuf::as_path).chain(root))? {
+            let link = encode_path(link);
+            let reason = format!("a link inside a sandbox leads there: {link}");
+            return Err(refused(reason));
+        }
     }
     if matches!(purpose, Purpose::TakeOut | Purpose::SandboxRoot) && kind != Type::Folder {
         let args = vec![("path", encode_path(&typed))];
@@ -170,6 +182,15 @@ pub(crate) fn near_sandbox<'a>(
 ) -> Result<bool> {
     let places = sandboxes(folder, roots)?;
     Ok(verdict(folder, Type::Folder, Purpose::Read, &places).is_some())
+}
+
+/// True if `link` lies strictly below a sandbox root: its programs chose where it leads.
+fn sandboxed<'a>(link: &Path, roots: impl Iterator<Item = &'a Path>) -> Result<bool> {
+    // From the parent: a look for `.crcr` below the link would follow it.
+    let places = sandboxes(link.parent().unwrap_or(link), roots)?;
+    Ok(places
+        .iter()
+        .any(|place| link != place.path && link.starts_with(&place.path)))
 }
 
 /// The first rule that fits, with the place that matched.
@@ -273,7 +294,7 @@ fn collect(
         let real = real.map(|path| Place { path, ..place });
         if starts_programs(purpose) {
             let scope = Scope::Link;
-            all.extend(links.into_iter().map(|path| Place {
+            all.extend(links.into_iter().map(|(path, _)| Place {
                 path,
                 scope,
                 ..place
