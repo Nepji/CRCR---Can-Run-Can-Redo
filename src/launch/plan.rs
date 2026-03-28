@@ -1,8 +1,22 @@
-use crate::engines::Installed;
-use crate::error::{Error, Result, Warning};
-use crate::policy::unit::{Root, Unit};
+//! One launch, decided completely (ADR 2.3, 3.4). Nothing is started or written here.
+
+use super::args::open;
+use super::protocol::Access;
+use super::view;
+use crate::engines::{self, Engine, Installed};
+use crate::error::{Error, Kind, Result, Warning};
+use crate::names::{decode, encode, encode_path};
+use crate::policy::forbidden::{self, Purpose, io_failed, typed, unresolved};
+use crate::policy::unit::{self, Active, Root, Unit};
+use crate::store::grants::{self, Grant, Mode};
+use crate::store::known;
+use crate::store::tags::{Limit, Tags};
+use rustix::fs::{CWD, OFlags};
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::path::{Path, PathBuf};
+mod show;
+
 #[derive(Debug, Clone)]
 pub struct Request {
     pub file: PathBuf,
@@ -17,10 +31,223 @@ pub struct Plan {
     pub request: Request,
     pub root: Root,
     pub unit: Unit,
+    /// The answer of `unit::flagged`.
+    pub flagged: Vec<PathBuf>,
     pub engine: Installed,
     pub warnings: Vec<Warning>,
 }
-/// Decides everything and starts nothing.
-pub fn make(_request: Request) -> Result<Plan> {
-    Err(Error::not_built())
+
+impl Plan {
+    /// `path` and `inside` in `%XX`, `mode` as mounted.
+    pub fn access(&self) -> Option<Access> {
+        let grant = self.unit.access.as_ref()?;
+        let write = grant.mode == Mode::Rw && !self.request.once;
+        Some(Access {
+            path: grant.path.clone(),
+            mode: if write { "rw" } else { "ro" }.into(),
+            inside: encode(unit::inside(&target(grant)).as_bytes()),
+        })
+    }
+
+    /// The file as the program sees it.
+    pub fn inside(&self) -> PathBuf {
+        let file = &self.request.file;
+        Path::new("/sandbox").join(file.strip_prefix(&self.root.path).unwrap_or(file))
+    }
 }
+
+/// Decides everything and starts nothing. For `--plan` and the viewer: a launch calls `make_in` under the root's lock.
+pub fn make(mut request: Request) -> Result<Plan> {
+    if request.viewer {
+        let data = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from);
+        let data = data.filter(|data| data.is_absolute());
+        let data = data.or_else(|| Some(std::env::home_dir()?.join(".local/share")));
+        return viewer(request, data.as_deref());
+    }
+    request.file = resolved(&request.file)?;
+    let grants = grants::load()?;
+    // The refusal list needs it: a broken file stops every launch.
+    known::load()?;
+    let root = unit::find_root(&request.file)?;
+    make_in(request, root, &grants)
+}
+
+/// `root` is the answer of `find_root` for the file. The caller holds its lock for a real launch.
+pub fn make_in(request: Request, root: Root, grants: &[Grant]) -> Result<Plan> {
+    if request.viewer {
+        // Its rules are others, and `root` is not its folder.
+        return make(request);
+    }
+    decide(request, root, grants, forbidden::check, engines::choose)
+}
+
+fn decide(
+    mut request: Request,
+    root: Root,
+    grants: &[Grant],
+    forbid: impl Fn(&Path, Purpose, Option<&Path>) -> Result<PathBuf>,
+    choose: impl Fn(&Path, Option<&str>, Option<&str>) -> Result<Installed>,
+) -> Result<Plan> {
+    request.file = resolved(&request.file)?;
+    unit::check(&root, grants)?;
+    let unit = unit::unit(&root, &request.file, grants)?;
+    let flagged = unit::flagged(&root, grants)?;
+    let mut warnings = unit.warnings.clone();
+    if let Some(grant) = &unit.access {
+        let purpose = match grant.mode {
+            Mode::Ro => Purpose::Read,
+            Mode::Rw => Purpose::Write,
+        };
+        let target = target(grant);
+        let path = vec![("path", grant.path.clone())];
+        if forbid(&target, purpose, Some(&root.path))? != target {
+            return Err(Error::new(Kind::Refused, "access_moved", path));
+        }
+        if request.once && grant.mode == Mode::Rw {
+            warnings.push(Warning {
+                code: "once_read_only",
+                args: path,
+            });
+        }
+    }
+    let (asked, set) = (request.engine.as_deref(), unit.engine_windows.as_deref());
+    let engine = choose(&request.file, asked, set).map_err(|mut error| {
+        if error.code == "engine_choice" {
+            let folder: PathBuf = root.path.join(&unit.folder).components().collect();
+            error.args.push(("folder", encode_path(&folder)));
+        }
+        error
+    })?;
+    if engine.engine == Engine::Wine && reserved(&engine.folder) {
+        return Err(engine_missing(&engine.engine, &request, &unit));
+    }
+    view::walk(&root.tags, &flagged, &unit.folder, request.once).map_err(|mut error| {
+        error.args.push(("root", encode_path(&root.path)));
+        error
+    })?;
+    warnings.push(clipboard());
+    Ok(Plan {
+        request,
+        root,
+        unit,
+        flagged,
+        engine,
+        warnings,
+    })
+}
+
+/// `data`: the user's data folder; the viewer's copies lie in `crcr/open/<id>/file`.
+fn viewer(mut request: Request, data: Option<&Path>) -> Result<Plan> {
+    request.file = resolved(&request.file)?;
+    let file = &request.file;
+    let folder = file.parent().filter(|_| file.is_file());
+    let Some(folder) = folder.map(PathBuf::from) else {
+        let args = vec![("path", encode_path(file))];
+        return Err(Error::new(Kind::Refused, "not_a_file", args));
+    };
+    let flags = OFlags::PATH | OFlags::DIRECTORY;
+    let dir = open(CWD, &folder, flags).map_err(|error| io_failed(&folder, error))?;
+    let limit = Active {
+        limit: Limit::NoNet,
+        from: ".".into(),
+        via: None,
+    };
+    Ok(Plan {
+        unit: Unit {
+            folder: ".".into(),
+            // Empty for the user's own file: such a plan can be shown but not built.
+            id: data
+                .and_then(|data| copy_id(data, &folder))
+                .unwrap_or_default(),
+            limits: vec![limit],
+            access: None,
+            engine_windows: None,
+            warnings: vec![],
+        },
+        root: Root {
+            path: folder,
+            dir,
+            tags: Tags {
+                schema: 1,
+                tags: Default::default(),
+                entries: vec![],
+            },
+        },
+        flagged: vec![],
+        engine: Installed {
+            engine: Engine::Native,
+            folder: PathBuf::new(),
+        },
+        warnings: vec![clipboard()],
+        request,
+    })
+}
+
+fn copy_id(data: &Path, folder: &Path) -> Option<String> {
+    let copies = data.join("crcr/open").canonicalize().ok()?;
+    let inner = folder.strip_prefix(copies).ok()?;
+    let id = inner.parent()?.to_str()?;
+    let hex = |byte: u8| matches!(byte, b'0'..=b'9' | b'a'..=b'f');
+    let fits = id.len() == 32 && id.bytes().all(hex) && inner.ends_with("file");
+    fits.then(|| id.into())
+}
+
+fn clipboard() -> Warning {
+    Warning {
+        code: "clipboard",
+        args: vec![],
+    }
+}
+
+/// The program is chosen by where the path leads, not by the name of a link.
+fn resolved(file: &Path) -> Result<PathBuf> {
+    let file = typed(file);
+    std::fs::canonicalize(&file).map_err(|error| unresolved(&file, error))
+}
+
+/// Empty, and so refused everywhere, if the stored form is wrong.
+pub(super) fn target(grant: &Grant) -> PathBuf {
+    OsString::from_vec(decode(&grant.path).unwrap_or_default()).into()
+}
+
+pub(super) fn engine_name(engine: &Engine) -> String {
+    match engine {
+        Engine::Wine => "wine".into(),
+        Engine::Proton(name) => format!("proton:{name}"),
+        Engine::Native => "native".into(),
+    }
+}
+
+/// A Wine mounted there would hide, or be hidden by, a place of the sandbox.
+fn reserved(folder: &Path) -> bool {
+    let places = [
+        "/sandbox",
+        "/home/user",
+        "/prefix",
+        "/proton",
+        "/access",
+        "/proc",
+        "/dev",
+        "/etc",
+        "/sys",
+        "/run/crcr",
+    ];
+    places
+        .iter()
+        .any(|place| folder.starts_with(place) || Path::new(place).starts_with(folder))
+}
+
+pub(super) fn engine_missing(engine: &Engine, request: &Request, unit: &Unit) -> Error {
+    let source = if request.engine.is_some() {
+        "--engine"
+    } else if unit.engine_windows.is_some() {
+        "tags.toml"
+    } else {
+        "default"
+    };
+    let args = vec![("engine", engine_name(engine)), ("source", source.into())];
+    Error::new(Kind::Refused, "engine_missing", args)
+}
+
+#[cfg(test)]
+pub(super) mod tests;
