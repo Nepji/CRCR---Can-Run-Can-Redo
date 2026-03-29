@@ -179,9 +179,10 @@ fn stop_waits_only_as_long_as_needed() {
         std::thread::sleep(Duration::from_millis(200));
         let since = Instant::now();
         sup.stop(grace_ms, &argv);
-        sup.stop(60_000, &argv);
-        sup.start(&start(2, &["true"]));
         if run {
+            // Without a forced stop the supervisor may be gone by now.
+            sup.stop(60_000, &argv);
+            sup.start(&start(2, &["true"]));
             let errno = libc::ECANCELED;
             sup.expect(FromSupervisor::StartFailed { job: 2, errno });
         }
