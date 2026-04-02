@@ -70,7 +70,11 @@ impl Out {
         let text = texts::text(self.lang, error.code, &error.args);
         if self.json {
             let args = object(&error.args);
-            let fields = json!({ "code": error.code, "args": args, "text": text, "exit": exit });
+            let mut fields =
+                json!({ "code": error.code, "args": args, "text": text, "exit": exit });
+            if let Some(detail) = &error.detail {
+                fields["cause"] = detail.clone().into();
+            }
             self.event("refused", fields);
         } else {
             let detail = error.detail.as_ref();
