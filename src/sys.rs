@@ -43,26 +43,41 @@ pub fn close_others(keep: BorrowedFd<'_>) -> io::Result<()> {
     close_range(keep.max(2) + 1, u32::MAX, 0)
 }
 
-fn signal_set(signal: Option<libc::c_int>) -> io::Result<libc::sigset_t> {
+fn signal_set(signals: &[i32]) -> io::Result<libc::sigset_t> {
     // SAFETY: a zeroed set is a valid argument for sigemptyset, which initialises it.
     unsafe {
         let mut set: libc::sigset_t = std::mem::zeroed();
         check(libc::sigemptyset(&mut set))?;
-        if let Some(signal) = signal {
+        for &signal in signals {
             check(libc::sigaddset(&mut set, signal))?;
         }
         Ok(set)
     }
 }
 
-/// Blocks SIGCHLD and returns its signalfd.
-pub fn child_signals() -> io::Result<OwnedFd> {
-    let set = signal_set(Some(libc::SIGCHLD))?;
-    // SAFETY: `set` is initialised; an ignored SIGCHLD, which can be inherited, would reap by itself.
-    unsafe {
-        if libc::signal(libc::SIGCHLD, libc::SIG_DFL) == libc::SIG_ERR {
-            return Err(io::Error::last_os_error());
+/// Default action, then blocked; returns the signalfd. SIGHUP and SIGTSTP that were ignored stay
+/// ignored and are left out.
+pub fn signals(which: &[i32]) -> io::Result<OwnedFd> {
+    let mut wanted = Vec::new();
+    for &signal in which {
+        // SAFETY: the query writes into `old` only, and the other call takes numbers.
+        unsafe {
+            // Asked first: a hangup during a moment of default action would end what `nohup` started.
+            let mut old: libc::sigaction = std::mem::zeroed();
+            check(libc::sigaction(signal, std::ptr::null(), &mut old))?;
+            if old.sa_sigaction == libc::SIG_IGN && [libc::SIGHUP, libc::SIGTSTP].contains(&signal)
+            {
+                continue;
+            }
+            if libc::signal(signal, libc::SIG_DFL) == libc::SIG_ERR {
+                return Err(io::Error::last_os_error());
+            }
         }
+        wanted.push(signal);
+    }
+    let set = signal_set(&wanted)?;
+    // SAFETY: `set` is initialised.
+    unsafe {
         check(libc::sigprocmask(
             libc::SIG_BLOCK,
             &set,
@@ -74,6 +89,19 @@ pub fn child_signals() -> io::Result<OwnedFd> {
             libc::SFD_CLOEXEC | libc::SFD_NONBLOCK,
         ))?;
         Ok(OwnedFd::from_raw_fd(fd))
+    }
+}
+
+/// The next signal number; None if there is none now. Never waits.
+pub fn next_signal(signals: BorrowedFd<'_>) -> io::Result<Option<i32>> {
+    let mut record = [0u8; size_of::<libc::signalfd_siginfo>()];
+    match rustix::io::read(signals, &mut record) {
+        // `ssi_signo` is the first field.
+        Ok(_) => Ok(Some(i32::from_ne_bytes([
+            record[0], record[1], record[2], record[3],
+        ]))),
+        Err(rustix::io::Errno::AGAIN) => Ok(None),
+        Err(error) => Err(error.into()),
     }
 }
 
@@ -125,7 +153,7 @@ fn alarm_after(after: Duration) -> io::Result<()> {
 /// Ends the process if `start` takes longer than `limit`: std waits for the exec, and a program
 /// inside can stop the new process before it (ADR 3.5).
 fn within<T>(limit: Duration, start: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
-    let alarm = signal_set(Some(libc::SIGALRM))?;
+    let alarm = signal_set(&[libc::SIGALRM])?;
     // SAFETY: the handler is async-signal-safe; the records are initialised.
     unsafe {
         let mut action: libc::sigaction = std::mem::zeroed();
@@ -164,7 +192,7 @@ fn spawn_within(
     limit: Duration,
 ) -> io::Result<Child> {
     let keep: Vec<i32> = keep.iter().map(AsRawFd::as_raw_fd).collect();
-    let none = signal_set(None)?;
+    let none = signal_set(&[])?;
     let mut files = libc::rlimit {
         rlim_cur: 0,
         rlim_max: 0,
@@ -202,140 +230,4 @@ fn spawn_within(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::io::Read;
-    use std::process::{ExitStatus, Stdio};
-    use std::time::Instant;
-
-    const CASE: &str = "CRCR_TEST_CASE";
-
-    fn query_alarm() -> (libc::sighandler_t, bool) {
-        // SAFETY: both calls only write into the zeroed records.
-        unsafe {
-            let mut action: libc::sigaction = std::mem::zeroed();
-            let mut timer: libc::itimerval = std::mem::zeroed();
-            libc::sigaction(libc::SIGALRM, std::ptr::null(), &mut action);
-            libc::getitimer(libc::ITIMER_REAL, &mut timer);
-            let value = timer.it_value;
-            (action.sa_sigaction, value.tv_sec != 0 || value.tv_usec != 0)
-        }
-    }
-
-    /// A `true` whose child does `step` before anything of ours.
-    fn with(step: fn()) -> Command {
-        let mut command = Command::new("true");
-        // SAFETY: the steps below only make system calls.
-        unsafe {
-            command.pre_exec(move || {
-                step();
-                Ok(())
-            })
-        };
-        command
-    }
-
-    /// Not a test of its own: the body of the processes that other tests start.
-    #[test]
-    fn helper() {
-        let Ok(case) = std::env::var(CASE) else {
-            return;
-        };
-        // SAFETY (all calls here): they take numbers or an initialised set.
-        let done = match case.as_str() {
-            "stopped" => {
-                // An inherited mask must not hold the limit off.
-                let set = signal_set(Some(libc::SIGALRM)).unwrap();
-                unsafe { libc::sigprocmask(libc::SIG_BLOCK, &set, std::ptr::null_mut()) };
-                let mut command = with(|| unsafe {
-                    // It dies with the helper, so none stays stopped.
-                    libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
-                    libc::write(2, b"s".as_ptr().cast(), 1);
-                    libc::raise(libc::SIGSTOP);
-                });
-                let _ = spawn_within(&mut command, &[], Duration::from_millis(500));
-                false
-            }
-            "sent" => {
-                let mut command = with(|| {
-                    unsafe { libc::kill(libc::getppid(), libc::SIGALRM) };
-                    std::thread::sleep(Duration::from_millis(100));
-                });
-                spawn_within(&mut command, &[], Duration::from_secs(5)).is_ok()
-            }
-            "after" => ["true", "/no/such/program"].into_iter().all(|program| {
-                unsafe { libc::signal(libc::SIGALRM, libc::SIG_IGN) };
-                let started = spawn(&mut Command::new(program), &[]);
-                started.is_ok() == (program == "true") && query_alarm() == (libc::SIG_DFL, false)
-            }),
-            // libtest runs this in a thread: the exec moves it to the process number, and stops.
-            "traced" => {
-                unsafe { libc::ptrace(libc::PTRACE_TRACEME, 0, 0, 0) };
-                let _ = Command::new("true").exec();
-                false
-            }
-            _ => false,
-        };
-        std::process::exit(if done { 0 } else { 3 });
-    }
-
-    fn run(case: &str) -> Child {
-        Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "sys::tests::helper", "--test-threads=1"])
-            .env(CASE, case)
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap()
-    }
-
-    /// Calls `meanwhile` until the process ends; None, and it is killed, after 5 s.
-    fn end(mut child: Child, meanwhile: impl Fn(&Child)) -> Option<ExitStatus> {
-        let since = Instant::now();
-        while since.elapsed() < Duration::from_secs(5) {
-            if let Some(status) = child.try_wait().unwrap() {
-                return Some(status);
-            }
-            meanwhile(&child);
-            std::thread::sleep(Duration::from_micros(50));
-        }
-        child.kill().unwrap();
-        child.wait().unwrap();
-        None
-    }
-
-    fn code(status: Option<ExitStatus>) -> Option<i32> {
-        status.expect("still running after 5 s").code()
-    }
-
-    #[test]
-    fn a_stopped_child_ends_the_process() {
-        assert_eq!(code(end(run("stopped"), |_| {})), Some(1));
-    }
-
-    #[test]
-    fn a_flood_of_alarms_does_not_lift_the_limit() {
-        let mut child = run("stopped");
-        // Only once the handler is there.
-        let mut mark = [0u8; 1];
-        child.stderr.take().unwrap().read_exact(&mut mark).unwrap();
-        let flood = |child: &Child| {
-            // Not reaped yet, so the number is still its own.
-            let pid = rustix::process::Pid::from_child(child);
-            for _ in 0..100 {
-                let _ = rustix::process::kill_process(pid, rustix::process::Signal::ALARM);
-            }
-        };
-        assert_eq!(code(end(child, flood)), Some(1));
-    }
-
-    #[test]
-    fn a_sent_alarm_does_nothing() {
-        assert_eq!(code(end(run("sent"), |_| {})), Some(0));
-    }
-
-    #[test]
-    fn a_start_leaves_no_timer_and_no_handler() {
-        assert_eq!(code(end(run("after"), |_| {})), Some(0));
-    }
-}
+mod tests;

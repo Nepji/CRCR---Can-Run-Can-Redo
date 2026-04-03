@@ -312,7 +312,7 @@ pub fn main(control: OwnedFd) -> Result<u8> {
         return Err(Error::new(Kind::Usage, "usage_internal", vec![]));
     }
     sys::close_others(control.as_fd()).map_err(|error| failed("self-check", error))?;
-    let signals = sys::child_signals().map_err(|error| failed("self-check", error))?;
+    let signals = sys::signals(&[libc::SIGCHLD]).map_err(|error| failed("self-check", error))?;
     match receive::<ToSupervisor>(control.as_fd(), MAX_MESSAGE)? {
         None => return Ok(0),
         Some((ToSupervisor::Check { pins, masks }, files)) if files.is_empty() => {
