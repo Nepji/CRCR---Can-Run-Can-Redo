@@ -20,6 +20,7 @@
   "which_sandbox": "Which sandbox? Add: --in FOLDER",
   "no_runtime_dir": "XDG_RUNTIME_DIR is missing or not private. Start crcr from a normal login session.",
   "busy": "Another crcr command is working on this sandbox. Try again.",
+  "busy_version": "Programs of another crcr version are still running in '{root}'. Stop them first: close them, or use crcr stop of that version.",
   "running": "Close {programs} first: this is not possible while they run in '{root}'.",
   "list_running": "Close {programs} first. '{folder}' cannot be added to or removed from the list while programs run in '{root}', because they could rename it.",
   "differs": "Close '{program}' first; its limits, access or engine differ from this start.",

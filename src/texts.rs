@@ -92,7 +92,7 @@ mod tests {
     fn catalogues_match() {
         let en = catalogue(include_str!("../texts/en.json"));
         let uk = catalogue(include_str!("../texts/uk.json"));
-        assert_eq!(en.len(), 190);
+        assert_eq!(en.len(), 191);
         assert!(en.keys().eq(uk.keys()));
         for (key, text) in &en {
             assert!(!text.is_empty() && !uk[key].is_empty(), "{key}");
