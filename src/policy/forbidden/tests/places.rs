@@ -257,3 +257,20 @@ fn target_swapped_while_checked() {
         "{result:?}"
     );
 }
+
+/// Two `init` at once: the other one makes the folder right after it was found missing.
+#[test]
+fn a_new_folder_may_appear_meanwhile() {
+    let tmp = Tmp::new("policy-tests", "appears");
+    let at = |name: &str| tmp.at(name);
+    tmp.folder("folder");
+    tmp.file("file", "");
+    tmp.link("folder", "link");
+    tmp.link("nowhere", "dangling");
+    let made = |name| resolve::new_folder(&at(name)).map_err(|error| error.code);
+    assert_eq!(made("folder"), Ok(at("folder")));
+    assert_eq!(made("missing"), Ok(at("missing")));
+    for name in ["file", "link", "dangling", "file/below"] {
+        assert_eq!(made(name), Err("not_found"), "{name}");
+    }
+}

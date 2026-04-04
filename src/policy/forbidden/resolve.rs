@@ -118,7 +118,7 @@ pub(crate) fn typed(path: &Path) -> PathBuf {
     std::path::absolute(path).unwrap_or_else(|_| path.into())
 }
 
-/// The real path of a folder that does not exist yet; its parent does.
+/// The real path of a folder that did not exist a moment ago; its parent does.
 pub(super) fn new_folder(typed: &Path) -> Result<PathBuf> {
     let missing = || unresolved(typed, ErrorKind::NotFound.into());
     let (Some(parent), Some(name)) = (typed.parent(), typed.file_name()) else {
@@ -128,6 +128,8 @@ pub(super) fn new_folder(typed: &Path) -> Result<PathBuf> {
     let real = parent.join(name);
     match std::fs::symlink_metadata(&real) {
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(real),
+        // Another `init` made it meanwhile.
+        Ok(meta) if meta.is_dir() => Ok(real),
         // A dangling link, or the parent is a file.
         _ => Err(missing()),
     }
