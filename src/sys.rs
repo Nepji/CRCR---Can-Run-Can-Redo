@@ -105,6 +105,12 @@ pub fn next_signal(signals: BorrowedFd<'_>) -> io::Result<Option<i32>> {
     }
 }
 
+/// To the calling thread, so that it has acted before this returns, whatever other threads do.
+pub fn raise(signal: i32) {
+    // SAFETY: takes a number only; it fails only for one that is no signal.
+    unsafe { libc::raise(signal) };
+}
+
 /// Tries to leave for a new user namespace; if that works, the process has changed.
 pub fn user_namespace_refused() -> bool {
     // SAFETY: unshare reads no memory of ours.
