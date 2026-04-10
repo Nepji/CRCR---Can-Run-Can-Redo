@@ -193,6 +193,7 @@ pub enum FromKeeper {
     },
     Stopped {},
     Info {
+        version: String,
         unit: String,
         engine: String,
         once: bool,

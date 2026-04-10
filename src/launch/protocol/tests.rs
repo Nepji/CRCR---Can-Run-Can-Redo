@@ -200,6 +200,7 @@ fn golden_text() {
     golden(FromKeeper::Stopped {}, r#"{"type":"stopped"}"#);
     golden(
         FromKeeper::Info {
+            version: s("v"),
             unit: s("u"),
             engine: s("e"),
             once: false,
@@ -207,7 +208,7 @@ fn golden_text() {
             access: None,
             programs: vec![],
         },
-        r#"{"type":"info","unit":"u","engine":"e","once":false,"limits":[],"access":null,"programs":[]}"#,
+        r#"{"type":"info","version":"v","unit":"u","engine":"e","once":false,"limits":[],"access":null,"programs":[]}"#,
     );
 }
 

@@ -60,7 +60,7 @@ fn private(parent: BorrowedFd<'_>, path: &Path) -> Result<OwnedFd> {
     Ok(dir)
 }
 
-fn make(parent: BorrowedFd<'_>, name: &str) -> Result<OwnedFd> {
+pub(crate) fn make(parent: BorrowedFd<'_>, name: &str) -> Result<OwnedFd> {
     match mkdirat(parent, name, Mode::RWXU) {
         Ok(()) | Err(Errno::EXIST) => private(parent, Path::new(name)),
         Err(error) => Err(io_failed(&shown(parent).join(name), error)),
@@ -80,7 +80,7 @@ pub fn lock(runtime: BorrowedFd<'_>) -> Result<Lock> {
 }
 
 /// An exclusive lock on `name` in `dir`.
-pub(super) fn take(dir: BorrowedFd<'_>, name: &str, wait: Duration) -> Result<Lock> {
+pub(crate) fn take(dir: BorrowedFd<'_>, name: &str, wait: Duration) -> Result<Lock> {
     let file = open(dir, name)?;
     let end = Instant::now() + wait;
     loop {
