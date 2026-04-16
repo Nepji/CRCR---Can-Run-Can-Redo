@@ -341,3 +341,20 @@ fn unused_host_is_empty() {
     places.host = Host::default();
     assert_eq!(found(&places), []);
 }
+
+#[test]
+fn only_a_linux_program_has_parts() {
+    let of = |engine| {
+        let engine = Installed {
+            engine,
+            folder: PathBuf::new(),
+        };
+        parts(&engine, Path::new("/sandbox/a b"), &["-x".into()], true)
+    };
+    let native = of(Engine::Native).unwrap();
+    assert_eq!(native.argv, ["/sandbox/a b", "-x"]);
+    assert!(native.env.is_empty() && native.stop.is_empty() && !native.needs_display);
+    for engine in [Engine::Wine, Engine::Proton("9".into())] {
+        assert_eq!(of(engine).unwrap_err().code, "not_built");
+    }
+}

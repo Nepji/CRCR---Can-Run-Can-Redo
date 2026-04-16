@@ -13,7 +13,6 @@ use std::rc::Rc;
 
 mod terminal;
 use terminal::Terminal;
-#[allow(unused_imports)] // until 0018b2
 pub use terminal::{discard, end_input};
 
 const HELD: usize = 16 * 1024;

@@ -3,7 +3,8 @@ use super::args::{self, Given};
 use super::plan::{self, Request};
 use super::protocol::{FromKeeper, MAX_PACKET, Note, Tools, receive, send};
 use super::{network, sound, stage, tools, wayland};
-use crate::error::{Error, Kind, Result};
+use crate::engines;
+use crate::error::{Args, Error, Kind, Result, Warning};
 use crate::names::{decode, encode, encode_path};
 use crate::policy::forbidden::io_failed;
 use crate::policy::unit::{self, find_root};
@@ -14,8 +15,7 @@ use crate::sys;
 use chain::{Limits, Sandbox, build_failed, no_system};
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::fs::{
-    AtFlags, CWD, FlockOperation, Mode, OFlags, fcntl_getfl, fcntl_setfl, flock, fstat, openat,
-    statat, unlinkat,
+    AtFlags, CWD, FlockOperation, Mode, OFlags, flock, fstat, openat, statat, unlinkat,
 };
 use rustix::io::{Errno, fcntl_dupfd_cloexec, retry_on_intr};
 use rustix::net::sockopt::socket_type;
@@ -23,6 +23,7 @@ use rustix::net::{AddressFamily, SocketFlags, SocketType, socketpair};
 use rustix::process::{Resource, getrlimit};
 use rustix::stdio::dup2_stdin;
 use serde::{Deserialize, Serialize};
+use serve::{Keeper, Place, Program};
 use std::ffi::OsString;
 use std::fs::File;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
@@ -33,9 +34,12 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 mod chain;
+pub mod client;
 mod compare;
 mod finish;
 mod processes;
+mod serve;
+pub(crate) use processes::wait_gone;
 
 const VERSION: &str = include_str!("../../VERSION");
 const HANDOVER: Duration = Duration::from_secs(10);
@@ -143,7 +147,7 @@ impl Cancel<'_> {
     }
 }
 
-fn poll_until(fds: &mut [PollFd<'_>], until: Instant) -> rustix::io::Result<usize> {
+pub fn poll_until(fds: &mut [PollFd<'_>], until: Instant) -> rustix::io::Result<usize> {
     retry_on_intr(|| {
         let left = until.saturating_duration_since(Instant::now());
         poll(fds, Some(&Timespec::try_from(left).unwrap_or_default()))
@@ -166,28 +170,35 @@ pub fn main() -> Result<u8> {
         client: client.as_fd(),
         signals: signals.as_fd(),
     };
-    // `serve` has released both locks when it returns.
-    let (answer, code) = match serve(&cancel) {
-        Ok(()) => (FromKeeper::Stopped {}, 0),
-        Err(error) => (refused(&error), error.exit(true)),
-    };
-    // Best effort: a client that is gone needs no answer.
-    let _ = send(client.as_fd(), &answer, &[]);
-    Ok(code)
+    match build(&cancel) {
+        Ok((keeper, program, ready)) => {
+            keeper.run(client, &signals, program, ready);
+            Ok(0)
+        }
+        Err(error) => {
+            // `build` has released both locks. Best effort: a client that is gone needs no answer.
+            let _ = send(client.as_fd(), &refused(&error), &[]);
+            Ok(error.exit(true))
+        }
+    }
 }
 
 fn refused(error: &Error) -> FromKeeper {
-    let args = error.args.iter().map(|(name, value)| (*name, value));
-    let detail = error.detail.iter().map(|detail| ("detail", detail));
-    FromKeeper::Refused {
-        note: Note {
-            code: error.code.into(),
-            args: args
-                .chain(detail)
-                .map(|(name, value)| (name.to_string(), value.clone()))
-                .collect(),
-        },
-        exit: error.exit(true),
+    let mut note = note(error.code, &error.args);
+    let detail = error.detail.iter();
+    note.args
+        .extend(detail.map(|detail| ("detail".into(), detail.clone())));
+    let exit = error.exit(true);
+    FromKeeper::Refused { note, exit }
+}
+
+fn note(code: &str, args: &Args) -> Note {
+    let args = args.iter();
+    Note {
+        code: code.into(),
+        args: args
+            .map(|(name, value)| (name.to_string(), value.clone()))
+            .collect(),
     }
 }
 
@@ -212,11 +223,6 @@ fn handover(cancel: &Cancel<'_>) -> Result<(Request, Vec<OwnedFd>, Lock)> {
     let lock = Lock {
         file: files.remove(3),
     };
-    if let Some(terminal) = files.get(3) {
-        fcntl_getfl(terminal)
-            .and_then(|flags| fcntl_setfl(terminal, flags | OFlags::NONBLOCK))
-            .map_err(|error| failed().because(error))?;
-    }
     let text = |text: &String| decode(text).map(OsString::from_vec).ok_or_else(failed);
     let request = Request {
         file: text(&message.file)?.into(),
@@ -244,15 +250,21 @@ fn runtime_folder(root: BorrowedFd<'_>, lock: &Lock) -> Result<(PathBuf, OwnedFd
     Ok((path, dir))
 }
 
-/// Locals go in reverse order: `running` is released before `lock`.
-fn serve(cancel: &Cancel<'_>) -> Result<()> {
-    let (request, _files, lock) = handover(cancel)?;
+/// The sandbox, its first program and whether that may start. After an error nothing is left; locals
+/// go in reverse order, so `running` is released before `lock`.
+fn build(cancel: &Cancel<'_>) -> Result<(Keeper, Program, Result<()>)> {
+    let (request, files, lock) = handover(cancel)?;
     let root = find_root(&request.file)?;
     let (path, runtime) = runtime_folder(root.dir.as_fd(), &lock)?;
-    let _running = lock::running(runtime.as_fd(), Hold::Shared)?.ok_or_else(busy)?;
+    let running = lock::running(runtime.as_fd(), Hold::Shared)?.ok_or_else(busy)?;
     known::add(&root.path)?;
     open_files(unit::folders(&root.tags).len() as u64, &root.path)?;
     let plan = plan::make_in(request, root, &grants::load()?)?;
+    let request = &plan.request;
+    if request.once || request.viewer {
+        return Err(Error::not_built());
+    }
+    let parts = engines::parts(&plan.engine, &plan.inside(), &request.args, true)?;
 
     let id = plan.unit.id.clone();
     let dir = lock::make(runtime.as_fd(), &id)?;
@@ -266,32 +278,40 @@ fn serve(cancel: &Cancel<'_>) -> Result<()> {
         // Without `pasta` a sandbox with `resolv_conf` would get the host's network.
         return Err(Error::not_built());
     }
-    let bwrap = args::build(&plan, &Given::default())?;
+    let mut bwrap = args::build(&plan, &Given::default())?;
     let missing = || no_system("bwrap not found".into());
     let tools = Tools {
         nft: None,
         bwrap: encode_path(&tools::find("bwrap").ok_or_else(missing)?),
     };
-    let folder: PathBuf = plan
-        .root
-        .path
-        .join(&plan.unit.folder)
-        .components()
-        .collect();
+    let mut env = std::mem::take(&mut bwrap.env);
+    env.extend(parts.env.iter().cloned());
+    let mut warnings = std::mem::take(&mut bwrap.warnings);
+    warnings.push(Warning {
+        code: "silent",
+        args: vec![("reason", "sound is not built yet".into())],
+    });
+    let (unit, program) = serve::describe(&plan, &parts, files);
     drop(plan);
 
-    let mut sandbox = Sandbox::spawn(&path, &own()?)?;
-    let ready = sandbox.ready(dir.as_fd(), &tools, bwrap, cancel, &LIMITS);
-    finish::end(&mut sandbox, 5000, &[]).map_err(|what| {
-        let args = vec![("folder", encode_path(&folder)), ("what", what)];
-        Error::new(Kind::Failed, "stop_failed", args)
+    let own = own()?;
+    let (listener, inode) = serve::listen(dir.as_fd(), &path)?;
+    let mut sandbox = Sandbox::spawn(&path, &own).inspect_err(|_| {
+        // Best effort: the next start removes it too.
+        let _ = remove(dir.as_fd(), &path, &[SOCKET]);
     })?;
-    remove(
-        dir.as_fd(),
-        &path,
-        &[stage::SOCKET, SOCKET, processes::RECORD],
-    )?;
-    ready
+    let ready = sandbox.ready(dir.as_fd(), &tools, bwrap, cancel, &LIMITS);
+    let place = Place {
+        runtime,
+        dir,
+        path,
+        listener,
+        inode,
+    };
+    let keeper = Keeper::new(
+        sandbox, place, unit, env, warnings, parts.stop, running, lock,
+    );
+    Ok((keeper, program, ready))
 }
 
 /// Every listed folder is an open descriptor for a while.

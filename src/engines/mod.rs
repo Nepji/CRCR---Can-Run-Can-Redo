@@ -35,6 +35,14 @@ pub struct Parts {
     pub needs_display: bool,
     pub needs_xwayland: bool,
 }
+/// `file` is the inside path; `first` is false for a program that joins.
+pub fn parts(engine: &Installed, file: &Path, args: &[OsString], first: bool) -> Result<Parts> {
+    match engine.engine {
+        Engine::Wine => wine::parts(engine, file, args, first),
+        Engine::Proton(_) => proton::parts(engine, file, args, first),
+        Engine::Native => native::parts(engine, file, args, first),
+    }
+}
 /// Wine, then every Proton in the order of ADR 2.7; `native` is not in the list.
 pub fn installed() -> Result<Vec<Installed>> {
     Ok(find::installed_in(&Places::load()?))

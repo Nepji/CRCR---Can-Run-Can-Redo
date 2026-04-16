@@ -144,7 +144,7 @@ fn three_hundred_folders_with_a_low_limit() {
     keeper.args(["-c", r#"ulimit -Sn 200; exec "$0" "$@""#]);
     keeper.arg(binary());
     let channel = world.start_with(keeper, &file);
-    assert_eq!(answer(&channel), FromKeeper::Stopped {});
+    ran(&channel);
     world.clean();
 }
 
@@ -200,7 +200,7 @@ fn a_hung_stage_has_a_limit() {
         assert_eq!(part(&error), wrong);
         assert!(begin.elapsed() < Duration::from_secs(2));
         assert_eq!(sandbox.control.is_some(), own == binary());
-        finish::end(&mut sandbox, 0, &[]).unwrap();
+        finish::end(&mut sandbox, 0, &[], &mut vec![]).unwrap();
         remove(runtime.as_fd(), &path, &[stage::SOCKET]).unwrap();
     }
     world.gone(Duration::from_secs(2));
@@ -232,7 +232,7 @@ fn a_swapped_folder_is_not_shown() {
             &quiet.cancel(),
             &LIMITS,
         );
-        finish::end(&mut sandbox, 5000, &[]).unwrap();
+        finish::end(&mut sandbox, 5000, &[], &mut vec![]).unwrap();
         println!("wrong {wrong}: {ready:?}");
         match ready {
             // The identity of the opened folder was measured inside.
@@ -286,7 +286,7 @@ fn a_killed_keeper_leaves_nothing_that_runs() {
         world.unlocked();
         drop(channel);
         let next = world.start(&file);
-        assert_eq!(answer(&next), FromKeeper::Stopped {}, "after {wait} ms");
+        ran(&next);
         world.drop_half_written_records();
         world.clean();
     }
@@ -308,7 +308,7 @@ fn the_record_holds_back_the_next_start() {
         &LIMITS,
     );
     if let Err(error) = ready {
-        finish::end(&mut sandbox, 0, &[]).unwrap();
+        finish::end(&mut sandbox, 0, &[], &mut vec![]).unwrap();
         panic!("{error:?}");
     }
     let record = fs::read_to_string(path.join(processes::RECORD)).unwrap();
@@ -334,7 +334,7 @@ fn the_record_holds_back_the_next_start() {
     let late = wait().map_err(|error| error.code);
     let mut fds = [PollFd::new(first, PollFlags::IN)];
     let ended = poll_until(&mut fds, Instant::now());
-    finish::end(&mut sandbox, 0, &[]).unwrap();
+    finish::end(&mut sandbox, 0, &[], &mut vec![]).unwrap();
     assert_eq!((early, late, ended), (Err("busy"), Ok(()), Ok(1)));
     world.gone(Duration::from_secs(2));
 }

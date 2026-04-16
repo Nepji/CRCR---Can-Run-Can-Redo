@@ -177,6 +177,26 @@ fn answer(channel: &OwnedFd) -> FromKeeper {
     message
 }
 
+/// The program started, ended well, and the sandbox with it.
+#[track_caller]
+fn ran(channel: &OwnedFd) {
+    let mut seen = vec![];
+    while seen.last() != Some(&FromKeeper::Stopped {}) {
+        let answer = answer(channel);
+        assert!(!matches!(answer, FromKeeper::Refused { .. }), "{answer:?}");
+        if !matches!(answer, FromKeeper::Warning { .. }) {
+            seen.push(answer);
+        }
+    }
+    let ended = FromKeeper::Exited {
+        code: Some(0),
+        signal: None,
+        hints: vec![],
+    };
+    let started = FromKeeper::Started { joined: false };
+    assert_eq!(seen, [started, ended, FromKeeper::Stopped {}]);
+}
+
 #[test]
 fn a_world_sees_only_its_own_processes() {
     let world = World::new("own");
@@ -259,9 +279,8 @@ fn every_kind_of_unit_is_built_and_ends() {
     for file in &files {
         let begin = Instant::now();
         let channel = world.start(file);
-        let answer = answer(&channel);
-        println!("{file:?}: {answer:?} after {:?}", begin.elapsed());
-        assert_eq!(answer, FromKeeper::Stopped {}, "{file:?}");
+        ran(&channel);
+        println!("{file:?}: after {:?}", begin.elapsed());
         world.clean();
     }
 }

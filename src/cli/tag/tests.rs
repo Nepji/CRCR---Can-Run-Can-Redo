@@ -241,3 +241,29 @@ fn the_frame_uses_no_folder_of_the_caller() {
     assert_eq!(names.join(" "), all);
     assert!(format!("{command:?}").contains("env -i"));
 }
+
+/// Pid 1 of a killed keeper's sandbox still writes for some moments.
+#[test]
+fn a_change_waits_for_a_recorded_process() {
+    let cli = Cli::new("record");
+    let done = |args: &[Arg]| cli.command(args).output().unwrap();
+    assert!(done(&[&"init", &"Box"]).status.success());
+    let root = cli.tmp.at("home/Box").metadata().unwrap();
+    let unit = format!("run/crcr/{:x}-{:x}/unit", root.dev(), root.ino());
+    let unit = cli.tmp.folder(&unit);
+    fs::create_dir(cli.tmp.at("home/Box/new")).unwrap();
+    let mut alive = Command::new("/bin/sleep").arg("60").spawn().unwrap();
+    let stat = fs::read_to_string(format!("/proc/{}/stat", alive.id())).unwrap();
+    let start = stat.rsplit(')').next().unwrap().split_whitespace().nth(19);
+    let record = format!("{} {}\n", alive.id(), start.unwrap());
+    fs::write(unit.join("pid1"), record).unwrap();
+    let tag: [Arg; 3] = [&"tag", &"Box/new", &"no-net"];
+    let early = done(&tag);
+    alive.kill().unwrap();
+    alive.wait().unwrap();
+    let late = done(&tag);
+    assert_eq!(
+        (early.status.code(), late.status.code()),
+        (Some(3), Some(0))
+    );
+}

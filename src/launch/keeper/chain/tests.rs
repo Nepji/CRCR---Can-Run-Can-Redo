@@ -22,24 +22,25 @@ fn the_text_of_bwrap_chooses_the_refusal() {
     assert_eq!(ended_with(b"").detail, None);
 }
 
-fn channel() -> (OwnedFd, OwnedFd) {
+pub(in crate::launch::keeper) fn channel() -> (OwnedFd, OwnedFd) {
     let (kind, flags) = (SocketType::SEQPACKET, SocketFlags::CLOEXEC);
     rustix::net::socketpair(AddressFamily::UNIX, kind, flags, None).unwrap()
 }
 
 /// Before pid 1 is known.
-fn sandbox(mut bwrap: Child, control: OwnedFd) -> Sandbox {
+pub(in crate::launch::keeper) fn sandbox(mut bwrap: Child, control: OwnedFd) -> Sandbox {
     Sandbox {
         pidfd: pidfd_open(Pid::from_child(&bwrap), PidfdFlags::empty()).unwrap(),
         errors: bwrap.stderr.take().unwrap(),
         bwrap,
         control: Some(control),
         first: None,
+        last: vec![],
     }
 }
 
 fn end(sandbox: &mut Sandbox) -> std::result::Result<(), String> {
-    super::super::finish::end(sandbox, 0, &[])
+    super::super::finish::end(sandbox, 0, &[], &mut vec![])
 }
 
 /// Killed at the latest when the test ends, however it ends.

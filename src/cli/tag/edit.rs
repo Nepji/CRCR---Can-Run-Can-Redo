@@ -80,6 +80,20 @@ pub fn lock(root: BorrowedFd<'_>) -> Result<(OwnedFd, Lock)> {
     Ok((runtime, lock))
 }
 
+/// Takes the `lock` of a root and finds the root again under it.
+pub fn locked(first: Root) -> Result<(Root, OwnedFd, Lock)> {
+    let (runtime, lock) = lock(first.dir.as_fd())?;
+    let place = |root: &Root| {
+        let stat = fstat(&root.dir).map_err(|error| io_failed(&root.path, error))?;
+        Ok((root.path.clone(), stat.st_dev, stat.st_ino))
+    };
+    let root = unit::find_root(&first.path)?;
+    if place(&root)? != place(&first)? {
+        return Err(refused("busy", vec![]));
+    }
+    Ok((root, runtime, lock))
+}
+
 /// `Identity::read` with the real path in its errors.
 pub fn identity(dir: &OwnedFd, folder: &Path) -> Result<Identity> {
     Identity::read(dir.as_fd()).map_err(|mut error| {
@@ -241,15 +255,7 @@ pub struct Session {
 
 impl Session {
     pub fn open(first: Root) -> Result<Session> {
-        let (runtime, lock) = lock(first.dir.as_fd())?;
-        let place = |root: &Root| {
-            let stat = fstat(&root.dir).map_err(|error| io_failed(&root.path, error))?;
-            Ok((root.path.clone(), stat.st_dev, stat.st_ino))
-        };
-        let root = unit::find_root(&first.path)?;
-        if place(&root)? != place(&first)? {
-            return Err(refused("busy", vec![]));
-        }
+        let (root, runtime, lock) = locked(first)?;
         let grants = grants::load();
         let known = grants.as_ref().ok();
         let before = known.and_then(|grants| survey(&root, grants).ok());
@@ -272,8 +278,11 @@ impl Session {
 
     /// No program may run from here on. With `folder`: because it enters or leaves the list.
     pub fn hold(&mut self, folder: Option<&Path>) -> Result<()> {
-        if self.held.is_none() {
-            self.held = lock::running(self.runtime.as_fd(), Hold::Exclusive)?;
+        if self.held.is_none()
+            && let Some(held) = lock::running(self.runtime.as_fd(), Hold::Exclusive)?
+        {
+            crate::launch::keeper::wait_gone(self.runtime.as_fd(), None)?;
+            self.held = Some(held);
         }
         if self.held.is_some() {
             return Ok(());

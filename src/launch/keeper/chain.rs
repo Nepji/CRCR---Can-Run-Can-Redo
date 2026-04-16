@@ -30,6 +30,8 @@ pub(super) struct Sandbox {
     errors: ChildStderr,
     pub control: Option<OwnedFd>,
     pub first: Option<First>,
+    /// What came about programs while it ended.
+    pub last: Vec<FromSupervisor>,
 }
 
 pub(super) struct Limits {
@@ -81,6 +83,7 @@ impl Sandbox {
                 errors,
                 control: None,
                 first: None,
+                last: vec![],
             }),
             Err(error) => {
                 // Best effort: the first error is the one to report.
@@ -236,4 +239,4 @@ fn stage_failed(answer: FromStage) -> Error {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

@@ -1,5 +1,7 @@
 //! Real sandboxes: every test is `#[ignore]`. Run them outside any other sandbox.
 mod sandbox {
+    mod terminal;
+    mod world;
     mod launch {
         mod cleanup;
         mod join;
