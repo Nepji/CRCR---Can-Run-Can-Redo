@@ -170,3 +170,34 @@ fn signal_reaches_only_its_own_program() {
     until(10, "the end", || world.sockets().is_empty());
     world.clean();
 }
+
+#[test]
+#[ignore = "needs a real sandbox, about 5 s"]
+fn running_programs_are_named() {
+    use rustix::process::{Pid, Signal, kill_process};
+    let world = World::new("names");
+    std::fs::create_dir(world.at("home/Box/a")).unwrap();
+    let running = || {
+        let status = world.ok(&["status", "--json", "@home/Box"]);
+        status.json("result").unwrap()["data"]["roots"][0]["units"][0]["running"].clone()
+    };
+    assert_eq!(running(), serde_json::json!([]));
+    let holder = world.hold();
+    assert_eq!(running(), serde_json::json!(["hold"]));
+    let tag = ["tag", "--json", "@home/Box/a", "no-net"];
+    let refused = world.run(&tag).refused(3, "list_running");
+    assert_eq!(refused["args"]["programs"], "hold");
+
+    let keeper = Pid::from_raw(world.keeper()).unwrap();
+    kill_process(keeper, Signal::STOP).unwrap();
+    let silent = running();
+    let run = world.run(&tag);
+    kill_process(keeper, Signal::CONT).unwrap();
+    assert_eq!(silent, serde_json::Value::Null);
+    run.refused(3, "busy");
+
+    world.open_gate("home/Box/gate");
+    assert_eq!(holder.finish().code(), 0);
+    world.clean();
+    assert_eq!(running(), serde_json::json!([]));
+}

@@ -125,3 +125,45 @@ fn full_disk() {
     assert_eq!(list.trim(), "total 0", "{list}");
     tmp.done();
 }
+
+#[test]
+#[ignore = "needs a real sandbox, about 5 s"]
+fn a_real_program_that_swaps_folders() {
+    use crate::sandbox::world::World;
+    let world = World::new("swaps");
+    world.write("home/Box/sub/secret", "inside");
+    world.write("outside/secret", "outside");
+    let text = format!(
+        "ln -s '{}' link; echo > up
+         while [ ! -e stop ]; do mv -T sub held; mv -T link sub; mv -T sub link; mv -T held sub; done",
+        world.at("outside").display()
+    );
+    world.shell("home/Box/swap", &text);
+    let mut program = world.start(world.crcr(&["run", "@home/Box/swap"]));
+    program.until("the program", || world.exists("home/Box/up"));
+    let (mut copied, mut refused) = (0, 0);
+    for _ in 0..200 {
+        let take = ["take-out", "@home/Box/sub/secret", "--to", "@home/Docs"];
+        let run = world.run(&take);
+        match run.code() {
+            0 => {
+                assert_eq!(world.read("home/Docs/secret"), "inside");
+                std::fs::remove_file(world.at("home/Docs/secret")).unwrap();
+                copied += 1;
+            }
+            3 => {
+                assert!(!world.exists("home/Docs/secret"), "{}", run.err);
+                refused += 1;
+            }
+            other => panic!("exit {other}: {}", run.err),
+        }
+    }
+    println!("swapped folders: {copied} copied, {refused} refused");
+    assert!(
+        copied > 0 && refused > 0,
+        "{copied} copied, {refused} refused"
+    );
+    world.write("home/Box/stop", "");
+    assert_eq!(program.finish().code(), 0);
+    world.clean();
+}

@@ -255,6 +255,26 @@ fn sizes_and_split_characters() {
 }
 
 #[test]
+fn many_programs_need_more_than_one_packet() {
+    let info = FromKeeper::Info {
+        version: "1".into(),
+        unit: "u".into(),
+        engine: "native".into(),
+        once: false,
+        limits: vec![],
+        access: None,
+        programs: vec!["/a/b".repeat(1000); 40],
+    };
+    let (a, b) = pair();
+    std::thread::scope(|scope| {
+        let sender = scope.spawn(|| send(a.as_fd(), &info, &[]));
+        let got = receive::<FromKeeper>(b.as_fd(), MAX_MESSAGE).unwrap();
+        sender.join().unwrap().unwrap();
+        assert!(got.unwrap().0 == info);
+    });
+}
+
+#[test]
 fn descriptors_keep_their_order() {
     let files: Vec<File> = (0..450)
         .map(|_| File::from(pipe_with(PipeFlags::CLOEXEC).unwrap().0))

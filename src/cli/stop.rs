@@ -93,7 +93,7 @@ fn or_gone(
 }
 
 /// Every unit with a keeper, or with what a killed one has left.
-fn units(runtime: BorrowedFd<'_>) -> Result<Vec<String>> {
+pub(crate) fn units(runtime: BorrowedFd<'_>) -> Result<Vec<String>> {
     let here = format!("/proc/self/fd/{}", runtime.as_raw_fd());
     let failed = |error| io_failed(Path::new(&here), error);
     let mut units = Vec::new();

@@ -202,7 +202,7 @@ fn note(code: &str, args: &Args) -> Note {
     }
 }
 
-fn busy() -> Error {
+pub(crate) fn busy() -> Error {
     Error::new(Kind::Refused, "busy", vec![])
 }
 

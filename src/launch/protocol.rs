@@ -242,7 +242,7 @@ pub fn send<T: Serialize>(to: BorrowedFd<'_>, msg: &T, files: &[BorrowedFd<'_>])
         .div_ceil(size)
         .max(files.len().div_ceil(MAX_FDS))
         .max(1);
-    let may_split = [r#""setup""#, r#""check""#, r#""ready""#]
+    let may_split = [r#""setup""#, r#""check""#, r#""ready""#, r#""info""#]
         .iter()
         .any(|name| {
             text.strip_prefix(br#"{"v":1,"msg":{"type":"#)

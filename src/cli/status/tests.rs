@@ -32,11 +32,11 @@ fn shows_what_applies() {
     let access = json!({ "path": music.to_str(), "mode": "ro", "inside": "/access/Music" });
     let want = json!([{ "root": root.to_str(), "problem": null, "units": [
         { "folder": ".", "tags": [], "limits": [], "access": null, "engine": null,
-          "running": null, "problem": null },
+          "running": [], "problem": null },
         { "folder": "a%25", "tags": ["quiet"], "limits": [&quiet], "access": null,
-          "engine": "wine", "running": null, "problem": null },
+          "engine": "wine", "running": [], "problem": null },
         { "folder": "a%25/b", "tags": ["no-share"], "limits": [&quiet, own], "access": access,
-          "engine": "wine", "running": null, "problem": null },
+          "engine": "wine", "running": [], "problem": null },
     ]}]);
     assert_eq!(Value::from(roots(&cli)), want);
     let ran = cli.idle(&[&"status", &b]);
@@ -44,7 +44,7 @@ fn shows_what_applies() {
         "through the tag 'quiet' on 'a%'",
         "read only",
         "/access/Music",
-        "?",
+        "Running: none",
     ] {
         assert!(ran.out.contains(text), "{text}: {}", ran.out);
     }

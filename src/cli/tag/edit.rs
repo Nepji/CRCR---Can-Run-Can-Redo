@@ -1,6 +1,7 @@
 //! What the changing commands share: naming a folder, the locks, listing a folder, the warnings.
 
 use crate::cli::out::Out;
+use crate::cli::status::keepers;
 use crate::error::{Args, Error, Kind, Result, Warning};
 use crate::names::{decode, encode_path};
 use crate::policy::forbidden::{io_failed, typed, unresolved};
@@ -18,8 +19,11 @@ use serde_json::json;
 use std::ffi::OsString;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::os::unix::ffi::OsStringExt;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::slice;
+
+mod named;
+pub use named::named;
 
 const MAX_FOLDERS: usize = 500;
 
@@ -172,44 +176,6 @@ pub fn existing(path: &Path) -> Result<(PathBuf, Session)> {
     Ok((real, session))
 }
 
-/// A folder that may be gone: the first listed one with this name, seen from the shallowest parent.
-/// So a link in place of a listed folder never stands for its target.
-pub fn named(path: &Path) -> Result<(PathBuf, Option<Root>)> {
-    let path = typed(path);
-    let mut ways: Vec<&Path> = path.ancestors().collect();
-    ways.reverse();
-    let mut last = (path.clone(), false, None);
-    for way in ways {
-        let real = match std::fs::canonicalize(way) {
-            Ok(real) => real,
-            Err(error) => match Errno::from_io_error(&error) {
-                Some(Errno::NOENT | Errno::NOTDIR | Errno::LOOP) => break,
-                _ => return Err(unresolved(way, error)),
-            },
-        };
-        let rest = path.strip_prefix(way).unwrap_or(Path::new(""));
-        let up = rest.components().any(|part| part == Component::ParentDir);
-        let name: PathBuf = real.join(rest).components().collect();
-        let root = match unit::find_root(&real) {
-            _ if up => None,
-            Ok(root) => Some(root),
-            Err(error) if error.code == "not_in_sandbox" => None,
-            Err(error) => return Err(error),
-        };
-        let listed = |root: &Root| root.tags.entries.iter().any(|e| full(root, e) == name);
-        if root.as_ref().is_some_and(listed) {
-            return Ok((name, root));
-        }
-        last = (name, up, root);
-    }
-    let (name, up, root) = last;
-    if up {
-        let args = vec![("path", encode_path(&path))];
-        return Err(refused("not_found", args));
-    }
-    Ok((name, root))
-}
-
 /// What a change can take away from others, relative to the root.
 struct Survey {
     /// Not visible to the other units.
@@ -288,7 +254,10 @@ impl Session {
             return Ok(());
         }
         let mut args = vec![
-            ("programs", "crcr".into()),
+            (
+                "programs",
+                keepers::close_first(self.runtime.as_fd(), &self.root.path)?,
+            ),
             ("root", encode_path(&self.root.path)),
         ];
         let code = folder.map_or("running", |folder| {

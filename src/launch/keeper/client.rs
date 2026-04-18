@@ -4,7 +4,7 @@ use super::{SOCKET, VERSION, busy, poll_until};
 use crate::engines::Parts;
 use crate::error::{Error, Kind, Result, Warning};
 use crate::launch::plan::{Plan, engine_name};
-use crate::launch::protocol::{FromClient, FromKeeper, MAX_PACKET, Note, receive, send};
+use crate::launch::protocol::{FromClient, FromKeeper, MAX_MESSAGE, Note, receive, send};
 use crate::launch::stage;
 use crate::names::{encode, encode_path};
 use crate::store::tags::Limit;
@@ -22,8 +22,16 @@ use std::time::{Duration, Instant};
 
 const ANSWER: Duration = Duration::from_secs(2);
 
+/// The channel to a keeper and the programs it runs.
+type Answer = (OwnedFd, Vec<String>);
+
 /// The channel to the keeper of a unit; None: it has none. The caller holds the root's `lock`.
 pub fn find(runtime: BorrowedFd<'_>, unit: &str, root: &Path) -> Result<Option<OwnedFd>> {
+    Ok(info(runtime, unit, root)?.map(|(channel, _)| channel))
+}
+
+/// `find` with what the keeper said. Without `lock` the keeper may be starting or ending.
+pub fn info(runtime: BorrowedFd<'_>, unit: &str, root: &Path) -> Result<Option<Answer>> {
     let failed = |error: Errno| busy().because(error);
     let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
     let dir = match openat(runtime, unit, flags, Mode::empty()) {
@@ -48,18 +56,19 @@ pub fn find(runtime: BorrowedFd<'_>, unit: &str, root: &Path) -> Result<Option<O
 }
 
 /// Only a keeper of this very version understands what follows.
-fn ask(channel: OwnedFd, root: &Path) -> Result<OwnedFd> {
+fn ask(channel: OwnedFd, root: &Path) -> Result<Answer> {
     send(channel.as_fd(), &FromClient::Info {}, &[]).map_err(|_| busy())?;
     let mut fds = [PollFd::new(&channel, PollFlags::IN)];
     if !matches!(poll_until(&mut fds, Instant::now() + ANSWER), Ok(1..)) {
         return Err(busy());
     }
-    match receive::<FromKeeper>(channel.as_fd(), MAX_PACKET) {
-        Ok(Some((FromKeeper::Info { version, .. }, files)))
-            if version == VERSION.trim() && files.is_empty() =>
-        {
-            Ok(channel)
-        }
+    match receive::<FromKeeper>(channel.as_fd(), MAX_MESSAGE) {
+        Ok(Some((
+            FromKeeper::Info {
+                version, programs, ..
+            },
+            files,
+        ))) if version == VERSION.trim() && files.is_empty() => Ok((channel, programs)),
         // It has just ended.
         Ok(None) => Err(busy()),
         _ => {

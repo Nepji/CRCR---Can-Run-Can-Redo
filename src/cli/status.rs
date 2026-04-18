@@ -1,3 +1,5 @@
+pub(super) mod keepers;
+
 use crate::cli::out::Out;
 use crate::cli::tag::edit::{decoded, full, named, none, refused};
 use crate::error::{Args, Error, Result};
@@ -46,7 +48,13 @@ pub fn run(folder: Option<&Path>, out: &mut Out) -> Result<u8> {
             Ok(root) => {
                 let all = grants.as_deref().unwrap_or_default();
                 let entries = root.tags.entries.iter();
-                let rows: Vec<Row> = entries.map(|entry| Row::new(root, entry, all)).collect();
+                let mut rows: Vec<Row> = entries.map(|entry| Row::new(root, entry, all)).collect();
+                if let Some(answers) = keepers::by_unit(root) {
+                    for row in &mut rows {
+                        let answer = answers.get(&row.entry.id);
+                        row.running = answer.map_or_else(|| Some(vec![]), Clone::clone);
+                    }
+                }
                 let checked = grants.clone().and_then(|all| unit::check(root, &all));
                 (checked.err(), rows)
             }
@@ -108,6 +116,8 @@ pub(super) struct Row {
     entry: Entry,
     unit: Result<Unit>,
     pub problem: Option<Error>,
+    /// Names in `%XX` form; None: not known.
+    running: Option<Vec<String>>,
 }
 
 impl Row {
@@ -129,6 +139,7 @@ impl Row {
             entry: entry.clone(),
             unit,
             problem,
+            running: None,
         }
     }
 
@@ -150,8 +161,7 @@ impl Row {
             "limits": limits,
             "access": access,
             "engine": self.engine(),
-            // Asking the keepers comes with them.
-            "running": null,
+            "running": self.running,
             "problem": self.problem.as_ref().map(|error| error.code),
         })
     }
@@ -200,7 +210,13 @@ impl Row {
         }
         let engine = self.engine().map(|name| show(name.as_bytes()));
         line("label_engine", &list(engine.into_iter().collect()));
-        line("label_running", "?");
+        let running = self.running.as_ref().map(|names| {
+            let names = names
+                .iter()
+                .map(|name| show(decoded(name).as_os_str().as_bytes()));
+            list(names.collect())
+        });
+        line("label_running", running.as_deref().unwrap_or("?"));
         if let Some(error) = &self.problem {
             line("label_problem", &told(error));
         }
