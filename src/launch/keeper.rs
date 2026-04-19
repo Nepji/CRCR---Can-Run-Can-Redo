@@ -274,8 +274,14 @@ fn build(cancel: &Cancel<'_>) -> Result<(Keeper, Program, Result<()>)> {
 
     let no_net = (plan.unit.limits.iter()).any(|active| active.limit == Limit::NoNet);
     let network = if no_net { None } else { network::prepare()? };
-    if network.is_some() || sound::start(&path)?.is_some() || wayland::connect(&path)?.is_some() {
+    if network.is_some() {
         // Without `pasta` a sandbox with `resolv_conf` would get the host's network.
+        return Err(Error::not_built());
+    }
+    if sound::start(&path)?.is_some() {
+        return Err(Error::not_built());
+    }
+    if wayland::connect(&path)?.is_some() {
         return Err(Error::not_built());
     }
     let mut bwrap = args::build(&plan, &Given::default())?;
