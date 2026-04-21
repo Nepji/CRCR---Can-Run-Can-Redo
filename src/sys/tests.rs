@@ -170,3 +170,17 @@ fn ignored_signals_arrive_but_not_a_hangup_and_children_get_an_empty_mask() {
 fn a_start_leaves_no_timer_and_no_handler() {
     assert_eq!(code(end(run("after"), |_| {})), Some(0));
 }
+
+#[test]
+fn networks_of_this_machine() {
+    // SAFETY: null, or a whole address that outlives the call.
+    unsafe {
+        assert_eq!(ip(std::ptr::null()), None);
+        let mut other: libc::sockaddr = std::mem::zeroed();
+        other.sa_family = libc::AF_PACKET as _;
+        assert_eq!(ip(&other), None);
+    }
+    let found = networks().unwrap();
+    // Not printed on failure: these are the real addresses of the machine.
+    assert!(found.contains(&(Ipv4Addr::LOCALHOST.into(), 8)));
+}

@@ -1,5 +1,6 @@
 //! The only file with unsafe code. Owner by round: ADR 3.15.
 use std::io;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::os::fd::{AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
 use std::os::unix::process::CommandExt;
 use std::process::{Child, Command};
@@ -129,6 +130,54 @@ pub fn signal_group(group: u32, signal: i32) -> io::Result<()> {
     let group = group.ok_or(io::ErrorKind::InvalidInput)?;
     // SAFETY: kill reads no memory of ours.
     check(unsafe { libc::kill(-group, signal) }).map(drop)
+}
+
+/// SAFETY: `address` is null or a socket address as long as its family says.
+unsafe fn ip(address: *const libc::sockaddr) -> Option<IpAddr> {
+    // SAFETY: the caller's promise.
+    unsafe {
+        match i32::from(address.as_ref()?.sa_family) {
+            libc::AF_INET => {
+                let ipv4 = address.cast::<libc::sockaddr_in>().read_unaligned();
+                Some(Ipv4Addr::from_bits(u32::from_be(ipv4.sin_addr.s_addr)).into())
+            }
+            libc::AF_INET6 => {
+                let ipv6 = address.cast::<libc::sockaddr_in6>().read_unaligned();
+                Some(Ipv6Addr::from(ipv6.sin6_addr.s6_addr).into())
+            }
+            _ => None,
+        }
+    }
+}
+
+/// Every address of the host with the length of its network.
+pub fn networks() -> io::Result<Vec<(IpAddr, u32)>> {
+    let mut found = Vec::new();
+    let mut first = std::ptr::null_mut();
+    // SAFETY: writes the head of a list into `first`; it and all it points to live until freeifaddrs.
+    unsafe {
+        check(libc::getifaddrs(&mut first))?;
+        let mut next = first;
+        while let Some(entry) = next.as_ref() {
+            next = entry.ifa_next;
+            if let Some(address) = ip(entry.ifa_addr) {
+                found.push((address, ip(entry.ifa_netmask)));
+            }
+        }
+        libc::freeifaddrs(first);
+    }
+    let length = |mask| {
+        let (length, ones) = match mask {
+            IpAddr::V4(mask) => (mask.to_bits().leading_ones(), mask.to_bits().count_ones()),
+            IpAddr::V6(mask) => (mask.to_bits().leading_ones(), mask.to_bits().count_ones()),
+        };
+        (length == ones).then_some(length)
+    };
+    let found = found.into_iter();
+    found
+        .map(|(address, mask)| Some((address, length(mask?)?)))
+        .collect::<Option<_>>()
+        .ok_or_else(|| io::ErrorKind::InvalidData.into())
 }
 
 /// The kernel marks its own timer with SI_KERNEL, which a program cannot send.
