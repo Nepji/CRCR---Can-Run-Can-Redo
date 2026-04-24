@@ -278,13 +278,15 @@ fn build(cancel: &Cancel<'_>) -> Result<(Keeper, Program, Result<()>)> {
         // Without `pasta` a sandbox with `resolv_conf` would get the host's network.
         return Err(Error::not_built());
     }
-    if sound::start(&path)?.is_some() {
-        return Err(Error::not_built());
-    }
+    let sound = sound::start(dir.as_fd(), &path);
     if wayland::connect(&path)?.is_some() {
         return Err(Error::not_built());
     }
-    let mut bwrap = args::build(&plan, &Given::default())?;
+    let given = Given {
+        sound: sound.as_ref().ok().map(|sound| sound.socket.as_path()),
+        ..Given::default()
+    };
+    let mut bwrap = args::build(&plan, &given)?;
     let missing = || no_system("bwrap not found".into());
     let tools = Tools {
         nft: None,
@@ -293,10 +295,12 @@ fn build(cancel: &Cancel<'_>) -> Result<(Keeper, Program, Result<()>)> {
     let mut env = std::mem::take(&mut bwrap.env);
     env.extend(parts.env.iter().cloned());
     let mut warnings = std::mem::take(&mut bwrap.warnings);
-    warnings.push(Warning {
-        code: "silent",
-        args: vec![("reason", "sound is not built yet".into())],
-    });
+    if let Err(reason) = &sound {
+        warnings.push(Warning {
+            code: "silent",
+            args: vec![("reason", reason.clone())],
+        });
+    }
     let (unit, program) = serve::describe(&plan, &parts, files);
     drop(plan);
 
@@ -306,6 +310,7 @@ fn build(cancel: &Cancel<'_>) -> Result<(Keeper, Program, Result<()>)> {
         // Best effort: the next start removes it too.
         let _ = remove(dir.as_fd(), &path, &[SOCKET]);
     })?;
+    sandbox.sound = sound.ok();
     let ready = sandbox.ready(dir.as_fd(), &tools, bwrap, cancel, &LIMITS);
     let place = Place {
         runtime,

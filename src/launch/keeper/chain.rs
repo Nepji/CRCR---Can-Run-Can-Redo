@@ -6,6 +6,7 @@ use crate::launch::args::Bwrap;
 use crate::launch::protocol::{
     FromStage, FromSupervisor, MAX_MESSAGE, StagePart, ToStage, ToSupervisor, Tools, receive, send,
 };
+use crate::launch::sound::Sound;
 use crate::launch::{stage, tools};
 use crate::names::show;
 use crate::sys;
@@ -30,6 +31,7 @@ pub(super) struct Sandbox {
     errors: ChildStderr,
     pub control: Option<OwnedFd>,
     pub first: Option<First>,
+    pub sound: Option<Sound>,
     /// What came about programs while it ended.
     pub last: Vec<FromSupervisor>,
 }
@@ -83,6 +85,7 @@ impl Sandbox {
                 errors,
                 control: None,
                 first: None,
+                sound: None,
                 last: vec![],
             }),
             Err(error) => {

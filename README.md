@@ -19,3 +19,5 @@ ctest --test-dir build/gui
 
 ## Systems
 Support for Linux systems in general is planned; none is supported yet. A system is named here only after it was tested.
+
+Programs that only use ALSA are silent unless the host has the ALSA plugin for PulseAudio.

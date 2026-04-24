@@ -159,7 +159,7 @@ fn holds_private(folder: &Path) -> Result<bool> {
     }
 }
 
-fn memfd(name: &str, text: &str) -> io::Result<OwnedFd> {
+pub(super) fn memfd(name: &str, text: &str) -> io::Result<OwnedFd> {
     let mut file = File::from(memfd_create(name, MemfdFlags::CLOEXEC)?);
     file.write_all(text.as_bytes())?;
     file.rewind()?;

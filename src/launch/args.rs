@@ -3,7 +3,7 @@
 use super::gpu::{self, Gpu};
 use super::plan::{Plan, engine_missing, target};
 use super::view::{self, Step};
-use super::{etc, seccomp};
+use super::{etc, seccomp, sound};
 use crate::engines::Engine;
 use crate::error::{Error, Kind, Result, Warning};
 use crate::names::{decode, encode, encode_path};
@@ -103,7 +103,7 @@ pub fn build(plan: &Plan, given: &Given) -> Result<Bwrap> {
     build_with(plan, given, &host)
 }
 
-fn build_with(plan: &Plan, given: &Given, host: &Host) -> Result<Bwrap> {
+pub(super) fn build_with(plan: &Plan, given: &Given, host: &Host) -> Result<Bwrap> {
     if plan.request.once {
         return Err(Error::not_built());
     }
@@ -190,6 +190,14 @@ fn build_with(plan: &Plan, given: &Given, host: &Host) -> Result<Bwrap> {
             &encode_path(socket),
             &format!("{run}/pulse/native"),
         ]);
+        if sound::alsa(&host.base) {
+            let place = "/etc/asound.conf";
+            let text = "pcm.!default { type pulse }\nctl.!default { type pulse }\n";
+            let file = etc::memfd("asound.conf", text);
+            let file = file.map_err(|error| io_failed(Path::new(place), error))?;
+            bwrap.add(&["--perms", "0444"]);
+            bwrap.give("--ro-bind-data", file, place);
+        }
     }
     bwrap.add(&["--remount-ro", "/etc", "--remount-ro", "/"]);
 

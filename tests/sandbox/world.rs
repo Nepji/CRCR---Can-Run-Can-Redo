@@ -9,6 +9,8 @@ use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::thread::sleep;
+use std::time::{Duration, Instant};
 
 mod launch;
 mod processes;
@@ -235,14 +237,21 @@ impl World {
     /// a real run elsewhere fails this one, but nothing is missed.
     #[track_caller]
     pub fn gone(&self, seconds: u64) {
-        until(seconds, "the end of all processes", || {
-            let left = |arg: &String| {
-                ["__stage", "__inside"].contains(&arg.as_str()) || arg.starts_with("/sandbox/")
-            };
+        let end = Instant::now() + Duration::from_secs(seconds);
+        let left = |arg: &String| {
+            ["__stage", "__inside"].contains(&arg.as_str()) || arg.starts_with("/sandbox/")
+        };
+        loop {
             let mut all = processes();
             all.retain(|(_, args)| args.iter().any(left));
-            all.is_empty() && self.keepers().is_empty()
-        });
+            let keepers = self.keepers();
+            if all.is_empty() && keepers.is_empty() {
+                return;
+            }
+            let late = Instant::now() >= end;
+            assert!(!late, "after {seconds} s: keepers {keepers:?}, {all:?}");
+            sleep(Duration::from_millis(2));
+        }
     }
 
     /// Nothing is left: no process, no socket, no record, no lock.

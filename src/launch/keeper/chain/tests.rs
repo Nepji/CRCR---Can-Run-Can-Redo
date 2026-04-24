@@ -1,6 +1,7 @@
 use super::*;
 use rustix::process::{Signal, WaitId, WaitIdOptions, pidfd_send_signal, waitid};
 use std::io::{BufRead, BufReader};
+use std::os::unix::process::CommandExt;
 
 #[test]
 fn the_text_of_bwrap_chooses_the_refusal() {
@@ -35,6 +36,7 @@ pub(in crate::launch::keeper) fn sandbox(mut bwrap: Child, control: OwnedFd) -> 
         bwrap,
         control: Some(control),
         first: None,
+        sound: None,
         last: vec![],
     }
 }
@@ -119,4 +121,39 @@ fn an_end_names_what_is_left() {
     drop(theirs);
     assert_eq!(end(&mut sandbox), Ok(()));
     assert!(!Path::new(&format!("/proc/{id}")).exists(), "not reaped");
+}
+
+#[test]
+fn an_end_includes_the_boxes_for_sound() {
+    use crate::launch::sound::tests::made;
+    let sleep = |kill: bool| {
+        let mut child = Command::new("/bin/sleep")
+            .arg("60")
+            .stderr(Stdio::piped())
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        if kill {
+            child.kill().unwrap();
+        }
+        child
+    };
+    let (ours, theirs) = channel();
+    drop(theirs);
+    let mut sandbox = sandbox(sleep(false), ours);
+    let id = sandbox.bwrap.id();
+    let server = sleep(false);
+    let pidfd = pidfd_open(Pid::from_child(&server), PidfdFlags::empty()).unwrap();
+    pidfd_send_signal(&pidfd, Signal::STOP).unwrap();
+    // The reader is not seen to end as long as `open` lives.
+    let (pipe, open) = std::io::pipe().unwrap();
+    sandbox.sound = Some(made(vec![(server, pidfd), (sleep(true), pipe.into())]));
+    let begin = Instant::now();
+    assert_eq!(end(&mut sandbox), Err("the sound server".into()));
+    assert!((2.9..5.0).contains(&begin.elapsed().as_secs_f32()));
+    assert!(Path::new(&format!("/proc/{id}")).exists(), "reaped");
+    assert_eq!(super::super::finish::left(&sandbox).len(), 1);
+    drop(open);
+    assert_eq!(end(&mut sandbox), Ok(()));
+    assert!(sandbox.sound.is_none());
 }

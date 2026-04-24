@@ -3,6 +3,7 @@ use super::chain::Sandbox;
 use super::poll_until;
 use crate::launch::io::{discard, end_input};
 use crate::launch::protocol::{FromSupervisor, MAX_HOSTILE, ToSupervisor, receive, send};
+use crate::launch::sound::Sound;
 use crate::sys;
 use rustix::event::{PollFd, PollFlags};
 use rustix::net::{Shutdown, shutdown};
@@ -79,22 +80,32 @@ pub(super) fn end(
         // Whatever goes wrong here shows below as a process that is still there.
         let _ = pidfd_send_signal(pidfd, Signal::KILL);
     }
-    if !settled(sandbox, abandoned, KILLED) {
+    let ended = settled(sandbox, abandoned, KILLED);
+    // With either result, so that `left` tells when a box of it ends later.
+    let quiet = sandbox.sound.as_ref().is_none_or(Sound::end);
+    if quiet {
+        sandbox.sound = None;
+    }
+    if !ended {
         let left = sandbox.first.as_ref().map(|first| first.pid);
         return Err(format!(
             "process {}",
             left.unwrap_or(sandbox.bwrap.id() as i32)
         ));
     }
+    if !quiet {
+        return Err("the sound server".into());
+    }
     // It has ended; this fails only where SIGCHLD is ignored and nothing is left to reap.
     let _ = sandbox.bwrap.wait();
     Ok(())
 }
 
-/// `bwrap` and pid 1, as far as they still run.
+/// `bwrap`, pid 1 and the boxes for sound, as far as they still run.
 pub(super) fn left(sandbox: &Sandbox) -> Vec<&OwnedFd> {
     let mut left = vec![&sandbox.pidfd];
     left.extend(sandbox.first.as_ref().map(|first| &first.pidfd));
+    left.extend(sandbox.sound.iter().flat_map(Sound::pidfds));
     left.retain(|pidfd| {
         let mut fds = [PollFd::new(*pidfd, PollFlags::IN)];
         poll_until(&mut fds, Instant::now()) != Ok(1)
