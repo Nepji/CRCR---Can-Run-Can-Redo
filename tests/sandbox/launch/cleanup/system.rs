@@ -60,7 +60,8 @@ fn runtime_folder_read_only() {
 }
 
 /// Not with a parent `bwrap --disable-userns`: there the files of root belong to nobody, and `crcr` refuses the tools
-/// before it tries them. A filter refuses the calls instead, as a system without user namespaces does.
+/// before it tries them. A filter refuses the calls instead, as a system without user namespaces does. It needs
+/// `no_new_privs`, and with that there is no internet.
 #[test]
 #[ignore = "needs a real sandbox"]
 fn no_user_namespaces() {
@@ -72,6 +73,8 @@ fn no_user_namespaces() {
         command.args(world.crcr(&["run", "--json", "@home/Box/p"]).get_args());
         world.start(command).finish()
     };
+    under("allow").refused(125, "net_failed");
+    world.ok(&["tag", "@home/Box", "no-net"]);
     let refused = under("refuse").refused(125, "no_system");
     println!("{refused}");
     assert!(!refused["text"].as_str().unwrap().contains("not found"));

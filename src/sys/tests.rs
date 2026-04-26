@@ -179,8 +179,22 @@ fn networks_of_this_machine() {
         let mut other: libc::sockaddr = std::mem::zeroed();
         other.sa_family = libc::AF_PACKET as _;
         assert_eq!(ip(&other), None);
+        let mut ipv6: libc::sockaddr_in6 = std::mem::zeroed();
+        ipv6.sin6_family = libc::AF_INET6 as _;
+        ipv6.sin6_addr.s6_addr = Ipv6Addr::LOCALHOST.octets();
+        let address = (&raw const ipv6).cast::<libc::sockaddr>();
+        assert_eq!(ip(address), Some(Ipv6Addr::LOCALHOST.into()));
     }
     let found = networks().unwrap();
     // Not printed on failure: these are the real addresses of the machine.
     assert!(found.contains(&(Ipv4Addr::LOCALHOST.into(), 8)));
+}
+
+#[test]
+fn the_peer_of_a_socket_is_this_user() {
+    let (ours, _theirs) = std::os::unix::net::UnixStream::pair().unwrap();
+    let own = rustix::process::geteuid().as_raw();
+    assert_eq!(peer_uid(ours.as_fd()).unwrap(), own);
+    let file = std::fs::File::open("/dev/null").unwrap();
+    assert!(peer_uid(file.as_fd()).is_err());
 }

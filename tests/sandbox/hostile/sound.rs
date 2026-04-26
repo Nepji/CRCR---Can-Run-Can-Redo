@@ -379,8 +379,10 @@ fn nothing_is_left() {
         assert!(boxes(&world).is_empty(), "{case}");
     };
     let bwrap = || {
-        let mut all = children(world.keeper());
-        all.retain(|&pid| proc(pid, "cmdline").contains("__inside"));
+        let mut all = below(world.keeper());
+        all.retain(|&pid| {
+            proc(pid, "comm").trim() == "bwrap" && proc(pid, "cmdline").contains("__inside")
+        });
         assert_eq!(all.len(), 1, "{all:?}");
         all[0]
     };

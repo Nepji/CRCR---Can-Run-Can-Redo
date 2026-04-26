@@ -30,12 +30,12 @@ pub struct Network {
     pub warnings: Vec<Warning>,
 }
 
-/// None: start without network. Until 0019b, which replaces it by `prepare_for`.
-pub fn prepare() -> Result<Option<Network>> {
-    Ok(None)
-}
-
-pub fn prepare_for(folder: &str) -> Result<Network> {
+pub fn prepare(folder: &str) -> Result<Network> {
+    // The child of `pasta` then lacks CAP_SETFCAP, and `bwrap` cannot map its user.
+    if rustix::thread::no_new_privs().unwrap_or(false) {
+        let reason = "the program that started crcr forbids it new rights (no_new_privs)";
+        return Err(failed(folder, reason));
+    }
     let find = |name| tools::find(name).ok_or_else(|| failed(folder, format!("{name} not found")));
     let (program, nft) = (find("pasta")?, find("nft")?);
     let help = tools::ask(&program, &["--help"], Duration::from_secs(2)).map_err(|error| {
@@ -106,7 +106,11 @@ fn names(own: &str) -> Names {
         let server = words.next().filter(|word| *word == "nameserver");
         server.and(words.next())?.parse::<Ipv4Addr>().ok()
     });
-    let pasta = upstream.map(|upstream| {
+    let pasta = upstream.map(|mut upstream| {
+        // For libc 0.0.0.0 is this computer; `pasta` does not take it.
+        if upstream.is_unspecified() {
+            upstream = Ipv4Addr::LOCALHOST;
+        }
         let (names, upstream) = (NAMES.to_string(), upstream.to_string());
         vec!["--dns-forward".into(), names, "--dns-host".into(), upstream]
     });
@@ -118,7 +122,8 @@ fn names(own: &str) -> Names {
 
 /// The host's own addresses and networks; None: a line that cannot be understood.
 /// shortcut: other IPv4 routing tables than `main` are not in /proc/net/route; ask netlink if one
-/// ever holds an on-link public network that no address of the host shows.
+/// ever holds an on-link public network that no address of the host shows. Of a route with several
+/// next hops that file shows only the first: an on-link one after a gateway is missed.
 fn closed(
     addresses: &[(IpAddr, u32)],
     route: &str,

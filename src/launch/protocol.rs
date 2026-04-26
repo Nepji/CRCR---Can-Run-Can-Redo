@@ -129,6 +129,8 @@ pub struct Checks {
     pub pins: Vec<PinSeen>,
     pub masks: Vec<MaskSeen>,
     pub interfaces: Vec<String>,
+    /// The answers to a packet to each closed address, 0: it was sent. Empty without a network.
+    pub closed_errnos: Vec<i32>,
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

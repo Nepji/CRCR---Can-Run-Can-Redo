@@ -117,10 +117,11 @@ fn golden_text() {
             read_only: false,
         }],
         interfaces: vec![s("lo")],
+        closed_errnos: vec![1],
     };
     golden(
         S::Ready { checks },
-        r#"{"type":"ready","checks":{"pid":1,"no_new_privs":1,"seccomp":2,"cap_eff":0,"cap_prm":0,"cap_bnd":0,"root_read_only":true,"etc_read_only":true,"vsock_refused":true,"userns_refused":true,"pins":[{"path":"/p","identity":null}],"masks":[{"path":"/m","empty":true,"read_only":false}],"interfaces":["lo"]}}"#,
+        r#"{"type":"ready","checks":{"pid":1,"no_new_privs":1,"seccomp":2,"cap_eff":0,"cap_prm":0,"cap_bnd":0,"root_read_only":true,"etc_read_only":true,"vsock_refused":true,"userns_refused":true,"pins":[{"path":"/p","identity":null}],"masks":[{"path":"/m","empty":true,"read_only":false}],"interfaces":["lo"],"closed_errnos":[1]}}"#,
     );
     golden(S::Started { job: 1 }, r#"{"type":"started","job":1}"#);
     golden(

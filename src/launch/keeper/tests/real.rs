@@ -1,6 +1,7 @@
 //! Hung stages, swapped folders, sudden deaths. Those with a sandbox need a real `bwrap`.
 use super::*;
 use crate::launch::args::Bwrap;
+use crate::launch::network::Network;
 use rustix::process::{Pid, Signal, kill_process, pidfd_send_signal};
 use std::os::unix::net::UnixStream;
 
@@ -35,6 +36,10 @@ fn found(name: &str) -> Tools {
 
 /// The unit of `file` as `serve` builds it, with a folder for its sockets.
 fn built(world: &World, file: &Path) -> (PathBuf, OwnedFd, Bwrap) {
+    built_with(world, file, &Given::default())
+}
+
+fn built_with(world: &World, file: &Path, given: &Given) -> (PathBuf, OwnedFd, Bwrap) {
     let request = Request {
         file: file.canonicalize().unwrap(),
         args: vec![],
@@ -44,7 +49,7 @@ fn built(world: &World, file: &Path) -> (PathBuf, OwnedFd, Bwrap) {
     };
     let root = find_root(&request.file).unwrap();
     let plan = plan::make_in(request, root, &[]).unwrap();
-    let mut bwrap = args::build(&plan, &Given::default()).unwrap();
+    let mut bwrap = args::build(&plan, given).unwrap();
     // `build` gives the running binary, which is this test.
     let own = File::open(binary()).unwrap();
     *mounted(&mut bwrap, "/run/crcr") = own.into();
@@ -176,7 +181,7 @@ fn a_hung_stage_has_a_limit() {
         (binary(), false, "self-check"),
     ];
     for (own, stopped, wrong) in cases {
-        let mut sandbox = Sandbox::spawn(&path, &own).unwrap();
+        let mut sandbox = Sandbox::spawn(&path, &own, None).unwrap();
         if stopped {
             let until = Instant::now() + Duration::from_secs(3);
             while !path.join(stage::SOCKET).exists() {
@@ -224,7 +229,7 @@ fn a_swapped_folder_is_not_shown() {
             // As if the mount had followed the path: this must be seen.
             *mounted(&mut bwrap, "/sandbox/pub/deep") = File::open(&deep).unwrap().into();
         }
-        let mut sandbox = Sandbox::spawn(&path, &binary()).unwrap();
+        let mut sandbox = Sandbox::spawn(&path, &binary(), None).unwrap();
         let ready = sandbox.ready(
             dir.as_fd(),
             &found("bwrap"),
@@ -292,6 +297,67 @@ fn a_killed_keeper_leaves_nothing_that_runs() {
     }
 }
 
+/// Early the start is refused; late only the network is lost.
+#[test]
+#[ignore = "needs a real pasta, nft and bwrap; run outside any other sandbox"]
+fn a_pasta_killed_during_a_start_leaves_nothing_that_runs() {
+    let world = World::new("pasta");
+    let file = world.program("home/Box/run.sh");
+    let numbers = |path: &str| -> Vec<i32> {
+        let list = fs::read_to_string(path).unwrap_or_default();
+        list.split_whitespace()
+            .map(|pid| pid.parse().unwrap())
+            .collect()
+    };
+    let mut refused = 0;
+    for wait in [0, 2, 5, 10, 20, 30, 50, 100] {
+        let channel = world.start(&file);
+        // The youngest child of this very thread.
+        let keeper = *numbers("/proc/thread-self/children").last().unwrap();
+        let children = format!("/proc/{keeper}/task/{keeper}/children");
+        let until = Instant::now() + Duration::from_secs(10);
+        // Not the one that is only asked for `--help`.
+        let is_pasta = |pid: &i32| {
+            let line = fs::read_to_string(format!("/proc/{pid}/cmdline")).unwrap_or_default();
+            line.contains("\0__stage\0")
+        };
+        let pasta = loop {
+            if let Some(pid) = numbers(&children).into_iter().find(is_pasta) {
+                break pid;
+            }
+            assert!(Instant::now() < until, "no pasta");
+            sleep(Duration::from_millis(1));
+        };
+        sleep(Duration::from_millis(wait));
+        // It may have ended with its sandbox already.
+        let keeper = Pid::from_raw(keeper).unwrap();
+        let killed = processes::child_of(pasta, keeper)
+            .is_ok_and(|(pidfd, _)| pidfd_send_signal(&pidfd, Signal::KILL).is_ok());
+        let last = loop {
+            match answer(&channel) {
+                FromKeeper::Refused { note, exit } => {
+                    assert!(
+                        ["net_failed", "build_failed"].contains(&note.code.as_str()),
+                        "{note:?}"
+                    );
+                    assert_eq!(exit, 125);
+                    refused += 1;
+                    break note.code;
+                }
+                FromKeeper::Stopped {} => break "stopped".into(),
+                _ => {}
+            }
+        };
+        println!("after {wait} ms, killed {killed}: {last}");
+        drop(channel);
+        world.gone(Duration::from_secs(8));
+        world.clean();
+        ran(&world.start(&file));
+        world.clean();
+    }
+    assert!(refused > 0, "no kill came during a start");
+}
+
 #[test]
 #[ignore = "needs a real bwrap; run outside any other sandbox"]
 fn the_record_holds_back_the_next_start() {
@@ -299,7 +365,7 @@ fn the_record_holds_back_the_next_start() {
     let file = world.program("home/Box/run.sh");
     let (path, dir, bwrap) = built(&world, &file);
     let quiet = Quiet::new();
-    let mut sandbox = Sandbox::spawn(&path, &binary()).unwrap();
+    let mut sandbox = Sandbox::spawn(&path, &binary(), None).unwrap();
     let ready = sandbox.ready(
         dir.as_fd(),
         &found("bwrap"),
@@ -337,4 +403,87 @@ fn the_record_holds_back_the_next_start() {
     finish::end(&mut sandbox, 0, &[], &mut vec![]).unwrap();
     assert_eq!((early, late, ended), (Err("busy"), Ok(()), Ok(1)));
     world.gone(Duration::from_secs(2));
+}
+
+/// Each broken tool ends the sandbox before process 1 is known, so no program can start.
+#[test]
+#[ignore = "needs a real pasta, nft and bwrap; run outside any other sandbox"]
+fn a_network_without_its_rules_starts_nothing() {
+    let world = World::new("rules");
+    let file = world.program("home/Box/run.sh");
+    let script = |name: &str, text: &str| {
+        let file = world.program(name);
+        fs::write(&file, format!("#!/bin/sh\n{text}\n")).unwrap();
+        file
+    };
+    let sleeps = script("sleeps", "exec sleep 60");
+    let fails = script("fails", "echo no way >&2; exit 1");
+    let skip = "while [ \"$1\" != -- ]; do shift; done; shift";
+    let becomes = script("becomes", &format!("{skip}; exec \"$@\""));
+    let starts = script("starts", &format!("{skip}; \"$@\"; exit $?"));
+    let same = "pasta made no network of its own";
+    let not_loaded = "nft did not load the network rules";
+    type Change<'a> = Box<dyn Fn(&mut Network) + 'a>;
+    let program = |path: &Path| -> Change {
+        let path = path.to_path_buf();
+        Box::new(move |network| network.program = path.clone())
+    };
+    let nft = |path: &Path| -> Change {
+        let path = path.to_path_buf();
+        Box::new(move |network| network.nft = path.clone())
+    };
+    let rules = |text: &'static str| -> Change { Box::new(move |all| all.rules = text.into()) };
+    let cases: [(Change, Option<&str>); 11] = [
+        // The control.
+        (Box::new(|_| ()), None),
+        (
+            nft(Path::new("/usr/bin/true")),
+            Some("the network rules are not in force"),
+        ),
+        (
+            rules("table inet crcr {}\n"),
+            Some("the network rules are not in force"),
+        ),
+        (rules("table inet crcr {\n"), Some(not_loaded)),
+        (nft(&fails), Some(not_loaded)),
+        (nft(&sleeps), Some(not_loaded)),
+        (program(&world.at("nowhere")), Some("pasta does not start")),
+        (program(&fails), Some("no way")),
+        (program(&sleeps), Some("pasta did not start the sandbox")),
+        (program(&becomes), Some(same)),
+        (program(&starts), Some(same)),
+    ];
+    let quiet = Quiet::new();
+    for (number, (change, reason)) in cases.into_iter().enumerate() {
+        let mut network = network::prepare("/unit").unwrap();
+        change(&mut network);
+        let given = Given {
+            resolv_conf: Some(&network.resolv_conf),
+            ..Given::default()
+        };
+        let (path, dir, bwrap) = built_with(&world, &file, &given);
+        let tools = Tools {
+            nft: Some(encode_path(&network.nft)),
+            ..found("bwrap")
+        };
+        let result = Sandbox::spawn(&path, &binary(), Some(network)).and_then(|mut sandbox| {
+            let ready = sandbox.ready(dir.as_fd(), &tools, bwrap, &quiet.cancel(), &LIMITS);
+            let known = sandbox.first.is_some();
+            finish::end(&mut sandbox, 5000, &[], &mut vec![]).unwrap();
+            assert_eq!(known, ready.is_ok(), "case {number}");
+            ready
+        });
+        println!("case {number}: {result:?}");
+        let said = result
+            .as_ref()
+            .err()
+            .map(|error| (error.code, error.args[0].1.as_str()));
+        assert_eq!(
+            said,
+            reason.map(|reason| ("net_failed", reason)),
+            "case {number}"
+        );
+        let _ = fs::remove_file(path.join(stage::SOCKET));
+        world.gone(Duration::from_secs(2));
+    }
 }

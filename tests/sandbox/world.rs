@@ -224,13 +224,20 @@ impl World {
         all[0]
     }
 
+    /// None: the sandbox was started without a network.
+    #[track_caller]
+    pub fn pasta(&self) -> Option<i32> {
+        let child = only_child(self.keeper());
+        let line = proc(child, "cmdline").unwrap();
+        line.contains("__stage").then_some(child)
+    }
+
     #[track_caller]
     pub fn bwrap(&self) -> i32 {
-        let all = children(self.keeper());
-        assert_eq!(all.len(), 1, "children of the keeper: {all:?}");
-        let line = proc(all[0], "cmdline").unwrap();
+        let bwrap = only_child(self.pasta().unwrap_or_else(|| self.keeper()));
+        let line = proc(bwrap, "cmdline").unwrap();
         assert!(line.contains("bwrap") && line.contains("__inside"));
-        all[0]
+        bwrap
     }
 
     /// No keeper, stage, `bwrap`, process 1 or program is left. All but keepers count for every world:
@@ -266,6 +273,13 @@ impl World {
             assert_eq!(free, Ok(()), "`{name}` is held");
         }
     }
+}
+
+#[track_caller]
+fn only_child(pid: i32) -> i32 {
+    let all = children(pid);
+    assert_eq!(all.len(), 1, "children of {pid}: {all:?}");
+    all[0]
 }
 
 impl Drop for World {

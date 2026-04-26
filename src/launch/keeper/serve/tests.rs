@@ -2,6 +2,7 @@
 use super::super::chain::tests::{channel, sandbox};
 use super::super::processes::First;
 use super::*;
+use crate::launch::network::Network;
 use crate::store::lock::Hold;
 use rustix::net::{Shutdown, shutdown};
 use rustix::process::{Pid, PidfdFlags, Signal, pidfd_open, pidfd_send_signal};
@@ -434,4 +435,44 @@ fn silent_and_too_many_clients_cannot_hold_the_keeper_up() {
     assert!(!world.keeper.turn(&world.signals, Duration::ZERO));
     assert_eq!(world.keeper.clients.len(), CLIENTS + 2);
     assert!(!hung_up(&program));
+}
+
+#[test]
+fn a_lost_network_is_told_once_and_to_later_joins() {
+    for lives in [true, false] {
+        let mut world = World::new(&format!("net-{lives}"));
+        let mut stage = Command::new("/bin/sleep").arg("60").spawn().unwrap();
+        let pid = Pid::from_child(&stage);
+        let pidfd = pidfd_open(pid, PidfdFlags::empty()).unwrap();
+        world.keeper.sandbox.network = Some(Network::default());
+        world.keeper.sandbox.stage = Some((pid, pidfd));
+        let first = world.running();
+        assert_eq!(heard::<FromKeeper>(&first), None);
+        if !lives {
+            stage.kill().unwrap();
+            stage.wait().unwrap();
+        }
+        pidfd_send_signal(&world.process, Signal::KILL).unwrap();
+        let mut fds = [PollFd::new(&world.process, PollFlags::IN)];
+        assert_eq!(poll_until(&mut fds, Instant::now() + COPY), Ok(1));
+        world.turn();
+        let later = world.client();
+        say(&later, &join());
+        world.turn();
+        for client in [&first, &later] {
+            let warned = match heard(client) {
+                Some(FromKeeper::Warning { note }) => {
+                    assert_eq!(note.code, "net_lost");
+                    assert_eq!(note.args["folder"], "/root/unit");
+                    true
+                }
+                None => false,
+                other => panic!("{other:?}"),
+            };
+            assert_eq!(warned, lives);
+            assert_eq!(heard::<FromKeeper>(client), None);
+        }
+        let _ = stage.kill();
+        stage.wait().unwrap();
+    }
 }

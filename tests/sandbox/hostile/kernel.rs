@@ -15,7 +15,7 @@ fn world(name: &str) -> World {
 
 #[test]
 #[ignore = "needs a real sandbox"]
-fn no_network_and_no_abstract_socket() {
+fn no_interface_and_no_abstract_socket_of_the_host() {
     let world = world("sockets");
     let name = format!("crcr-test-{}", std::process::id());
     let address = SocketAddr::from_abstract_name(&name).unwrap();
@@ -30,14 +30,17 @@ fn no_network_and_no_abstract_socket() {
     let host = world.on_host(&ops);
     assert!(host[0].contains(','), "only `lo` on the host: {host:?}");
     assert_eq!(host[1], "reached");
-    // Without the tag there is no network either, until 0019.
     for limits in ["own", "no-net"] {
         if limits == "own" {
             world.ok(&["tag", "--define", "own", "--in", "@home/Box"]);
         }
         world.ok(&["tag", "@home/Box", limits]);
         let inside = world.probe("home/Box/probe", &ops);
-        assert_eq!(inside, ["lo", "ECONNREFUSED"], "{limits}");
+        assert_eq!(inside[1], "ECONNREFUSED", "{limits}");
+        match limits {
+            "own" => assert_eq!(inside[0].split(',').count(), 2, "{inside:?}"),
+            _ => assert_eq!(inside[0], "lo"),
+        }
     }
     assert_eq!(world.on_host(&ops[1..]), ["reached"]);
     world.clean();

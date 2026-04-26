@@ -35,6 +35,9 @@ fn find_in(folders: &[impl AsRef<Path>], name: &str, owner: u32) -> Option<PathB
 /// Runs a tool and kills it after `limit`.
 // shortcut: a tool that prints more than a pipe holds (64 KiB) counts as hanging, read while waiting when a tool needs it
 pub fn ask(tool: &Path, args: &[&str], limit: Duration) -> Result<Output> {
+    ask_with(tool, args, Stdio::null(), limit)
+}
+pub fn ask_with(tool: &Path, args: &[&str], input: Stdio, limit: Duration) -> Result<Output> {
     let failed = |cause: io::Error| {
         let part = show(tool.as_os_str().as_bytes());
         Error::new(Kind::Failed, "build_failed", vec![("part", part)]).because(cause)
@@ -45,7 +48,7 @@ pub fn ask(tool: &Path, args: &[&str], limit: Duration) -> Result<Output> {
         .args(args)
         .env_clear()
         .current_dir("/")
-        .stdin(Stdio::null())
+        .stdin(input)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let until = Instant::now() + limit;

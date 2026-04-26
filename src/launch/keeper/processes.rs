@@ -21,32 +21,43 @@ pub(super) struct First {
     pub start: u64,
 }
 
-/// The only child of `bwrap`, which the caller has not reaped yet.
+/// A process with this parent, which the caller holds: its pidfd and its status.
+pub(super) fn child_of(pid: i32, parent: Pid) -> std::result::Result<(OwnedFd, String), String> {
+    let pidfd = Pid::from_raw(pid)
+        .ok_or(Errno::SRCH)
+        .and_then(|pid| pidfd_open(pid, PidfdFlags::empty()))
+        .map_err(|error| error.to_string())?;
+    // Read after the pidfd: a reused number would have another parent.
+    let path = format!("/proc/{pid}/status");
+    let status = std::fs::read_to_string(&path).map_err(|error| format!("{path}: {error}"))?;
+    if last(&status, "PPid:") != Some(parent.as_raw_pid()) {
+        return Err(format!("process {pid} has another parent"));
+    }
+    Ok((pidfd, status))
+}
+
+/// The last number of a line of `/proc/PID/status`.
+fn last(status: &str, name: &str) -> Option<i32> {
+    let line = status.lines().find_map(|line| line.strip_prefix(name))?;
+    line.split_ascii_whitespace().last()?.parse().ok()
+}
+
+/// The only child of `bwrap`, which the caller has not reaped yet or holds by a pidfd.
 pub(super) fn first(bwrap: Pid) -> Result<First> {
     let failed = |cause: String| {
         let args = vec![("part", "process 1".to_string())];
         Error::new(Kind::Failed, "build_failed", args).because(cause)
     };
     let parent = bwrap.as_raw_pid();
-    let read = |path: String| {
-        std::fs::read_to_string(&path).map_err(|error| failed(format!("{path}: {error}")))
-    };
-    let children = read(format!("/proc/{parent}/task/{parent}/children"))?;
+    let path = format!("/proc/{parent}/task/{parent}/children");
+    let children = std::fs::read_to_string(&path);
+    let children = children.map_err(|error| failed(format!("{path}: {error}")))?;
     let mut numbers = children.split_ascii_whitespace().map(str::parse::<i32>);
     let (Some(Ok(pid)), None) = (numbers.next(), numbers.next()) else {
         return Err(failed(format!("children of bwrap: '{children}'")));
     };
-    let pidfd = Pid::from_raw(pid)
-        .ok_or(Errno::SRCH)
-        .and_then(|pid| pidfd_open(pid, PidfdFlags::empty()))
-        .map_err(|error| failed(error.to_string()))?;
-    // Read after the pidfd: a reused number would have another parent.
-    let status = read(format!("/proc/{pid}/status"))?;
-    let last = |name: &str| {
-        let line = status.lines().find_map(|line| line.strip_prefix(name))?;
-        line.split_ascii_whitespace().last()?.parse::<i32>().ok()
-    };
-    if (last("PPid:"), last("NSpid:")) != (Some(parent), Some(1)) {
+    let (pidfd, status) = child_of(pid, bwrap).map_err(failed)?;
+    if last(&status, "NSpid:") != Some(1) {
         return Err(failed(format!("process {pid} is not pid 1")));
     }
     let stat = std::fs::read(format!("/proc/{pid}/stat")).map_err(|e| failed(e.to_string()))?;

@@ -273,28 +273,34 @@ fn build(cancel: &Cancel<'_>) -> Result<(Keeper, Program, Result<()>)> {
     remove(dir.as_fd(), &path, &[SOCKET, stage::SOCKET])?;
 
     let no_net = (plan.unit.limits.iter()).any(|active| active.limit == Limit::NoNet);
-    let network = if no_net { None } else { network::prepare()? };
-    if network.is_some() {
-        // Without `pasta` a sandbox with `resolv_conf` would get the host's network.
-        return Err(Error::not_built());
-    }
+    let mut network = if no_net {
+        None
+    } else {
+        let folder = plan.root.path.join(&plan.unit.folder);
+        let folder: PathBuf = folder.components().collect();
+        Some(network::prepare(&encode_path(&folder))?)
+    };
     let sound = sound::start(dir.as_fd(), &path);
     if wayland::connect(&path)?.is_some() {
         return Err(Error::not_built());
     }
     let given = Given {
         sound: sound.as_ref().ok().map(|sound| sound.socket.as_path()),
+        resolv_conf: network.as_ref().map(|network| network.resolv_conf.as_str()),
         ..Given::default()
     };
     let mut bwrap = args::build(&plan, &given)?;
     let missing = || no_system("bwrap not found".into());
     let tools = Tools {
-        nft: None,
+        nft: network.as_ref().map(|network| encode_path(&network.nft)),
         bwrap: encode_path(&tools::find("bwrap").ok_or_else(missing)?),
     };
     let mut env = std::mem::take(&mut bwrap.env);
     env.extend(parts.env.iter().cloned());
     let mut warnings = std::mem::take(&mut bwrap.warnings);
+    if let Some(network) = &mut network {
+        warnings.append(&mut network.warnings);
+    }
     if let Err(reason) = &sound {
         warnings.push(Warning {
             code: "silent",
@@ -306,7 +312,7 @@ fn build(cancel: &Cancel<'_>) -> Result<(Keeper, Program, Result<()>)> {
 
     let own = own()?;
     let (listener, inode) = serve::listen(dir.as_fd(), &path)?;
-    let mut sandbox = Sandbox::spawn(&path, &own).inspect_err(|_| {
+    let mut sandbox = Sandbox::spawn(&path, &own, network).inspect_err(|_| {
         // Best effort: the next start removes it too.
         let _ = remove(dir.as_fd(), &path, &[SOCKET]);
     })?;

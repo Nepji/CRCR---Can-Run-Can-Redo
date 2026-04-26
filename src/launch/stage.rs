@@ -1,29 +1,35 @@
 //! ADR 3.8: takes `setup` from the keeper and becomes `bwrap`.
 use super::protocol::{FromStage, MAX_MESSAGE, StagePart, ToStage, receive, send};
+use super::tools;
 use crate::error::{Error, Kind, Result};
 use crate::names;
+use crate::sys;
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::fs::{AtFlags, CWD, MemfdFlags, Mode, OFlags, memfd_create, openat, unlinkat};
 use rustix::io::{Errno, FdFlags, fcntl_setfd, retry_on_intr};
-use rustix::net::sockopt::socket_peercred;
 use rustix::net::{
     AddressFamily, SocketAddrUnix, SocketFlags, SocketType, accept_with, bind, listen, socket_with,
 };
 use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
 use std::ffi::OsStr;
 use std::fs::File;
-use std::io::{Seek, Write};
+use std::io::{self, Seek, Write};
 use std::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::Command;
+use std::time::Duration;
 
 pub(super) const SOCKET: &str = "stage.sock";
 const LIMIT: Timespec = Timespec {
     tv_sec: 5,
     tv_nsec: 0,
 };
+/// Shorter than the keeper's limit for the stage, so that its text arrives.
+const RULES: Duration = Duration::from_secs(3);
+/// Of what `nft` says.
+const SAID: usize = 4096;
 
 /// `crcr __stage DIR`.
 pub fn main(dir: &Path) -> Result<u8> {
@@ -45,8 +51,9 @@ pub fn main(dir: &Path) -> Result<u8> {
         };
         send(control.as_fd(), &failed, &[]).map(|()| 125)
     };
-    if nft.is_some() {
-        return answer(StagePart::Nft, std::io::ErrorKind::Unsupported.into());
+    // Before anything else: `bwrap` never starts in a network without rules.
+    if let Err(cause) = load(nft.as_deref(), tools.nft.as_deref()) {
+        return answer(StagePart::Nft, cause);
     }
     let numbers: Vec<i32> = files.iter().map(AsRawFd::as_raw_fd).collect();
     let Some(options) = fill(&args, &numbers) else {
@@ -66,6 +73,28 @@ pub fn main(dir: &Path) -> Result<u8> {
         .arg(control.as_raw_fd().to_string())
         .exec();
     answer(StagePart::Exec, cause)
+}
+
+/// Rules without `nft`, or `nft` without rules, is a mistake of the keeper.
+fn load(rules: Option<&str>, nft: Option<&str>) -> io::Result<()> {
+    let invalid = || io::Error::from(io::ErrorKind::InvalidInput);
+    let (rules, nft) = match (rules, nft) {
+        (None, None) => return Ok(()),
+        (Some(rules), Some(nft)) => (rules, names::decode(nft).ok_or_else(invalid)?),
+        _ => return Err(invalid()),
+    };
+    let mut file = File::from(memfd_create("rules", MemfdFlags::CLOEXEC)?);
+    file.write_all(rules.as_bytes())?;
+    file.rewind()?;
+    let nft = Path::new(OsStr::from_bytes(&nft));
+    let done = tools::ask_with(nft, &["-f", "-"], file.into(), RULES)
+        .map_err(|error| io::Error::other(error.detail.unwrap_or_default()))?;
+    if done.status.success() {
+        return Ok(());
+    }
+    let said = &done.stderr[..done.stderr.len().min(SAID)];
+    let said = String::from_utf8_lossy(said);
+    Err(io::Error::other(format!("{}: {said}", done.status)))
 }
 
 fn failed(cause: impl ToString) -> Error {
@@ -106,7 +135,8 @@ fn connection(dir: BorrowedFd<'_>) -> Result<OwnedFd> {
         .and_then(|()| accept_with(&listener, SocketFlags::CLOEXEC).map_err(failed));
     unlinkat(dir, SOCKET, AtFlags::empty()).map_err(failed)?;
     let control = taken?;
-    if socket_peercred(&control).map_err(failed)?.uid != rustix::process::geteuid() {
+    let peer = sys::peer_uid(control.as_fd()).map_err(failed)?;
+    if peer != rustix::process::geteuid().as_raw() {
         return Err(failed(Errno::PERM));
     }
     Ok(control)

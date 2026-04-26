@@ -20,4 +20,8 @@ ctest --test-dir build/gui
 ## Systems
 Support for Linux systems in general is planned; none is supported yet. A system is named here only after it was tested.
 
-Programs that only use ALSA are silent unless the host has the ALSA plugin for PulseAudio.
+## Known limits
+- Programs with internet cannot reach this computer or the networks it was in when their sandbox started. A network with public addresses that the computer joins later stays open to them until the sandbox ends.
+- A point-to-point route without a gateway, as some VPNs set it, closes its whole range, also when these are public addresses.
+- Started from a program that forbids new rights (`no_new_privs`, as some services and editors do), crcr refuses internet; folders with `no-net` still work.
+- Programs that only use ALSA are silent unless the host has the ALSA plugin for PulseAudio.

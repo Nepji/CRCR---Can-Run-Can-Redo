@@ -40,6 +40,53 @@ fn options_file_starts_at_the_first_option() {
     }
 }
 
+/// Written by another process: a copy of our descriptor in a child of another test would make it busy.
+fn script(path: &Path, text: &str) {
+    let mut sh = Command::new("/bin/sh");
+    sh.args([
+        "-c",
+        r#"printf '#!/bin/sh\n%s\n' "$1" > "$0"; chmod 755 "$0""#,
+    ]);
+    assert!(sh.arg(path).arg(text).status().unwrap().success());
+}
+
+#[test]
+fn only_an_nft_that_loads_the_rules_is_right() {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("target/tmp")
+        .join(format!("load-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let nft = |name: &str, text: &str| {
+        let path = folder.join(name);
+        script(&path, text);
+        names::encode_path(&path)
+    };
+    let right = nft(
+        "right",
+        r#"[ "$*" = "-f -" ] && [ "$(cat)" = "the rules" ]"#,
+    );
+    let refuses = nft("refuses", "echo bad >&2; exit 1");
+    let hangs = nft("hangs", "exec sleep 60");
+    let said = |rules, nft: Option<&String>| {
+        load(rules, nft.map(String::as_str)).map_err(|error| error.to_string())
+    };
+    assert_eq!(said(None, None), Ok(()));
+    assert_eq!(said(Some("the rules"), Some(&right)), Ok(()));
+    assert!(said(Some("others"), Some(&right)).is_err());
+    let refused = said(Some("the rules"), Some(&refuses));
+    assert_eq!(refused, Err("exit status: 1: bad\n".into()));
+    let missing = names::encode_path(&folder.join("missing"));
+    assert!(said(Some("the rules"), Some(&missing)).is_err());
+    let begin = std::time::Instant::now();
+    assert!(said(Some("the rules"), Some(&hangs)).is_err());
+    // The keeper waits 5 s for the stage.
+    assert!(begin.elapsed() < Duration::from_millis(4500));
+    for (rules, nft) in [(Some("the rules"), None), (None, Some(&right))] {
+        assert!(said(rules, nft).is_err());
+    }
+    std::fs::remove_dir_all(&folder).unwrap();
+}
+
 /// A script instead of `bwrap` shows what it is started with.
 #[test]
 #[ignore = "needs named Unix sockets; run outside any other sandbox"]

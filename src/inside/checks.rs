@@ -7,8 +7,16 @@ use crate::sys;
 use rustix::fs::{CWD, Dir, Mode, OFlags, ResolveFlags, StatVfsMountFlags, openat2};
 use rustix::net::{AddressFamily, SocketType, socket};
 use std::ffi::OsString;
+use std::net::UdpSocket;
 use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::ffi::OsStringExt;
+
+/// What the kernel puts into every new network where these modules are loaded; they lead nowhere.
+const TUNNELS: [&str; 9] = [
+    "tunl0", "gre0", "gretap0", "erspan0", "ip_vti0", "ip6_vti0", "sit0", "ip6tnl0", "ip6gre0",
+];
+/// Where a packet is sent from, and an address that the rules close.
+const CLOSED: [(&str, &str); 2] = [("0.0.0.0:0", "10.0.2.2:9"), ("[::]:0", "[fd00::1]:9")];
 
 fn open(path: &str, how: OFlags) -> Option<OwnedFd> {
     let path = OsString::from_vec(decode(path)?);
@@ -50,10 +58,11 @@ fn status(text: &str) -> Option<(u32, u32, u64, u64, u64)> {
     ))
 }
 
-/// Sorted names of `/proc/net/dev`, below its two heading lines.
+/// Sorted names of `/proc/net/dev`, below its two heading lines, without `TUNNELS`.
 fn interfaces(text: &str) -> Option<Vec<String>> {
     let name = |line: &str| Some(line.split_once(':')?.0.trim().to_string());
     let mut names: Vec<String> = text.lines().skip(2).map(name).collect::<Option<_>>()?;
+    names.retain(|name| !TUNNELS.contains(&name.as_str()));
     names.sort();
     // Every namespace has `lo`: none at all means the file was not understood.
     (!names.is_empty()).then_some(names)
@@ -61,6 +70,12 @@ fn interfaces(text: &str) -> Option<Vec<String>> {
 
 fn read_only(path: &str) -> bool {
     rustix::fs::statvfs(path).is_ok_and(|fs| fs.f_flag.contains(StatVfsMountFlags::RDONLY))
+}
+
+/// The answer to an empty packet; 0: it was sent.
+fn errno((from, to): (&str, &str)) -> i32 {
+    let sent = UdpSocket::bind(from).and_then(|socket| socket.send_to(&[], to));
+    sent.map_or_else(|error| error.raw_os_error().unwrap_or(-1), |_| 0)
 }
 
 pub fn measure(pins: &[String], masks: &[String]) -> Result<Checks> {
@@ -72,6 +87,8 @@ pub fn measure(pins: &[String], masks: &[String]) -> Result<Checks> {
     let (no_new_privs, seccomp, cap_eff, cap_prm, cap_bnd) =
         status(&proc("/proc/self/status")?).ok_or_else(failed)?;
     let interfaces = interfaces(&proc("/proc/net/dev")?).ok_or_else(failed)?;
+    let network = interfaces != ["lo"];
+    let closed = CLOSED.into_iter().filter(|_| network);
     let pins = pins.iter().map(|path| PinSeen {
         path: path.clone(),
         identity: pin(path),
@@ -97,6 +114,7 @@ pub fn measure(pins: &[String], masks: &[String]) -> Result<Checks> {
         pins: pins.collect(),
         masks: masks.collect(),
         interfaces,
+        closed_errnos: closed.map(errno).collect(),
         // Last: if it works, the process is no longer what was measured.
         userns_refused: sys::user_namespace_refused(),
     })
@@ -126,6 +144,14 @@ mod tests {
         assert_eq!(
             of("  tap0:123 0\n    lo: 0\n"),
             Some(vec!["lo".into(), "tap0".into()])
+        );
+        assert_eq!(
+            of("  sit0: 0\n  lo: 0\n tunl0: 0\n"),
+            Some(vec!["lo".into()])
+        );
+        assert_eq!(
+            of("  sit1: 0\n  lo: 0\n"),
+            Some(vec!["lo".into(), "sit1".into()])
         );
         assert_eq!(of(""), None);
         assert_eq!(of("garbage\n"), None);

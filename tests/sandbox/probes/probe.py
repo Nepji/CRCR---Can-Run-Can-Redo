@@ -11,7 +11,7 @@ for fd in range(3, 1024):
     except OSError:
         pass
 
-import ctypes, errno, fcntl, os, signal, socket, sys, time
+import ctypes, errno, fcntl, os, signal, socket, subprocess, sys, threading, time
 
 INSIDE = os.path.isfile("/run/crcr")
 libc = ctypes.CDLL(None, use_errno=True)
@@ -120,6 +120,54 @@ def renameat2(old, new, flags):
     call(316, -100, old.encode(), -100, new.encode(), flags)
 
 
+def place(*at):
+    """The `::` of an IPv6 address was taken apart too."""
+    *address, port = at
+    return "::".join(address), int(port)
+
+
+def tcp(*at):
+    with socket.create_connection(place(*at), 3) as there:
+        return there.recv(100).decode()
+
+
+def udp(*at):
+    address = place(*at)
+    family = socket.AF_INET6 if ":" in address[0] else socket.AF_INET
+    with socket.socket(family, socket.SOCK_DGRAM) as there:
+        there.sendto(b"", address)
+
+
+def name(asked, server):
+    """The IPv4 address at the end of the answer."""
+    labels = b"".join(bytes([len(label)]) + label.encode() for label in asked.split("."))
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as there:
+        there.settimeout(3)
+        there.connect((server, 53))
+        there.send(b"cr\1\0\0\1\0\0\0\0\0\0" + labels + b"\0\0\1\0\1")
+        return socket.inet_ntoa(there.recv(512)[-4:])
+
+
+def serve(port, gate):
+    """Says `reached` to everybody until the gate opens; the number of its port is in the file `port`."""
+    listener = socket.create_server(("", 0))
+
+    def answer():
+        while True:
+            listener.accept()[0].sendall(b"reached")
+
+    threading.Thread(target=answer, daemon=True).start()
+    with open(port + ".new", "w") as file:
+        file.write(str(listener.getsockname()[1]))
+    os.rename(port + ".new", port)
+    open(gate).read()
+
+
+def run(*command):
+    done = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True)
+    return "refused" if done.returncode else "ok"
+
+
 OPS = {
     "read": lambda path: open(path).read().strip(),
     "open": lambda path: os.close(os.open(path, os.O_RDONLY)),
@@ -144,6 +192,11 @@ OPS = {
     "signals1": lambda: only_inside(signals),
     "descriptors": lambda: str(OPEN),
     "find": find,
+    "tcp": tcp,
+    "udp": udp,
+    "name": name,
+    "serve": serve,
+    "run": run,
     "sleep": lambda seconds: time.sleep(float(seconds)),
 }
 

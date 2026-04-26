@@ -99,6 +99,8 @@ pub(super) struct Keeper {
     last_job: u32,
     abandoned: Vec<Abandoned>,
     noticed: Vec<Notice>,
+    /// Some: `pasta` has ended; true: the sandbox goes on without it.
+    net_lost: Option<bool>,
     /// Nothing has started since the supervisor said so.
     idle: bool,
     /// The grace of an ending that no join can hold up.
@@ -190,6 +192,7 @@ impl Keeper {
             last_job: 0,
             abandoned: vec![],
             noticed: vec![],
+            net_lost: None,
             idle: true,
             stop: None,
             ending_since: None,
@@ -357,6 +360,12 @@ impl Keeper {
         fds.extend(self.abandoned.iter().map(Abandoned::watch));
         fds.extend((self.sandbox.control.iter()).map(|fd| PollFd::new(fd, PollFlags::IN)));
         fds.extend(left.iter().map(|pidfd| PollFd::new(*pidfd, PollFlags::IN)));
+        // Not while stuck: then it can be in `left`, which nobody reads.
+        let watched = self.sandbox.network.is_some()
+            && self.net_lost.is_none()
+            && self.stuck.is_none()
+            && !self.ending();
+        fds.extend(watched.then(|| PollFd::new(&self.sandbox.pidfd, PollFlags::IN)));
         let silent = self.clients.iter().filter_map(|c| c.silent_until);
         let until = silent.fold(Instant::now() + wait, Instant::min);
         let came = match poll_until(&mut fds, until) {
@@ -376,7 +385,8 @@ impl Keeper {
             .collect();
         self.abandoned
             .retain_mut(|terminal| !next() || terminal.step());
-        let inside = next();
+        let inside = self.sandbox.control.is_some() && next();
+        let pasta_ended = watched && next();
         for (client, ready) in clients {
             if ready {
                 self.hear(client);
@@ -389,6 +399,9 @@ impl Keeper {
         }
         if inside {
             self.inside();
+        }
+        if pasta_ended {
+            self.pasta_ended();
         }
         while signal && matches!(sys::next_signal(signals.as_fd()), Ok(Some(_))) {
             self.stop.get_or_insert(GRACE);

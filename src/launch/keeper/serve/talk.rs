@@ -116,6 +116,24 @@ impl Keeper {
         client.job = Some(job);
         client.terminal = terminal;
         self.clients.push(client);
+        if self.net_lost == Some(true) {
+            self.tell_net_lost(|client| client.job == Some(job));
+        }
+    }
+
+    /// At a normal end `bwrap` ends first and `pasta` follows it.
+    pub(super) fn pasta_ended(&mut self) {
+        let stage = self.sandbox.stage.as_ref();
+        let lost = stage.is_some_and(|(_, stage)| finish::runs(stage));
+        self.net_lost = Some(lost);
+        if lost {
+            self.tell_net_lost(|client| client.job.is_some());
+        }
+    }
+
+    fn tell_net_lost(&mut self, to: impl Fn(&Client) -> bool) {
+        let note = note("net_lost", &vec![("folder", self.unit.folder.clone())]);
+        self.tell(to, &FromKeeper::Warning { note });
     }
 
     fn signal(&self, job: u32, signal: i32) {

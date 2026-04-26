@@ -45,6 +45,9 @@ fn the_first_ipv4_name_server() {
     let expected = ["--dns-forward", "169.254.1.53", "--dns-host", "127.0.0.53"];
     assert_eq!(found.pasta, expected);
     assert_eq!(found.server, Some(NAMES));
+    let local = names("nameserver 0.0.0.0\n");
+    assert_eq!(local.pasta[..3], expected[..3]);
+    assert_eq!(local.pasta[3], "127.0.0.1");
     for own in ["", "nameserver 2001:db8::1\n", "nameserver x\n"] {
         let found = names(own);
         assert!(found.pasta.is_empty() && found.server.is_none(), "{own}");
@@ -212,6 +215,10 @@ fn places_of_the_rules() {
     assert_eq!(own("closed6"), expected);
     let dns = "ip daddr 169.254.1.53 meta l4proto { tcp, udp } th dport 53 accept";
     assert_eq!(full.matches(dns).count(), 1);
+    for (family, set) in [("ip", "closed4"), ("ip6", "closed6")] {
+        let reject = format!(" {family} daddr @{set} counter reject with icmpx admin-prohibited\n");
+        assert_eq!(full.matches(&reject).count(), 1, "{set}");
+    }
     assert!(!empty.contains("dport"));
 }
 
@@ -249,4 +256,101 @@ fn refusal_names_reason_and_folder() {
         text.contains("nft not found") && text.contains("'/a%b'"),
         "{text}"
     );
+}
+
+const HOST: &str = r#"
+set -e
+ip link set lo up
+unshare --net sleep 60 & gate=$!
+while [ "$(readlink /proc/$gate/ns/net)" = "$(readlink /proc/$$/ns/net)" ]; do sleep 0.01; done
+at="nsenter --net=/proc/$gate/ns/net"
+ip link add here type veth peer name there netns $gate
+ip address add 203.0.113.2/24 dev here
+ip address add 2001:db8:7::2/64 dev here nodad
+ip link set here up
+$at ip link set lo up
+$at ip address add 203.0.113.1/24 dev there
+$at ip address add 2001:db8:7::1/64 dev there nodad
+$at ip address add 198.51.100.7/32 dev lo
+$at ip address add 2001:db8:99::7/128 dev lo nodad
+$at ip link set there up
+ip route add default via 203.0.113.1
+ip -6 route add default via 2001:db8:7::1
+$at python3 -c "$LISTEN" &
+python3 -c "$LISTEN" &
+sleep 1
+# `pasta` treats root in another way than a user.
+exec unshare --user --map-user=1000 --map-group=1000 "$0" "$@"
+"#;
+const LISTEN: &str = r#"
+import socket
+all = socket.create_server(("", 80), family=socket.AF_INET6, dualstack_ipv6=True)
+while True:
+    all.accept()[0].sendall(b"reached")
+"#;
+const CONNECT: &str = r#"
+import socket, sys
+for at in sys.argv[1:]:
+    try:
+        with socket.create_connection((at, 80), 3) as there:
+            print(at, there.recv(9).decode())
+    except OSError:
+        print(at, "closed")
+"#;
+
+/// A made-up host with public addresses, in namespaces of its own; the real network is not touched.
+/// Not with `prepare`: there the owner of the tools is not root.
+#[test]
+#[ignore = "needs a real pasta and nft; run outside any other sandbox"]
+fn only_what_lies_behind_the_gateway_is_open() {
+    use std::process::{Command, Stdio};
+    const INNER: &str = "CRCR_TEST_STAND_IN";
+    if std::env::var_os(INNER).is_none() {
+        let name = "only_what_lies_behind_the_gateway_is_open";
+        let status = Command::new("unshare")
+            .args(["--user", "--map-root-user", "--net", "--pid", "--fork"])
+            .args(["--mount-proc", "--kill-child", "sh", "-c", HOST])
+            .arg(std::env::current_exe().unwrap())
+            .args([name, "--ignored", "--nocapture", "--test-threads=1"])
+            .envs([(INNER, "1"), ("LISTEN", LISTEN)])
+            .status();
+        assert!(status.unwrap().success());
+        return;
+    }
+    let read = |path| std::fs::read_to_string(path).unwrap();
+    let (route, ipv6_route) = (read("/proc/net/route"), read("/proc/net/ipv6_route"));
+    let closed = closed(&sys::networks().unwrap(), &route, &ipv6_route).unwrap();
+    let behind = ["198.51.100.7", "2001:db8:99::7"];
+    // `pasta` gives the IPv6 address of the host to the sandbox, so that one is never the host.
+    let near = ["203.0.113.2", "203.0.113.1", "2001:db8:7::1"];
+    for (rules, load) in [
+        (String::new(), "cat"),
+        (rules(Some(NAMES), &closed), "nft -f -"),
+    ] {
+        let with = !rules.is_empty();
+        let script = format!("{load} && sleep 1 && exec python3 -c \"$CONNECT\" \"$@\"");
+        let mut pasta = Command::new("pasta")
+            .args(PASTA.split(' '))
+            .args(["--", "sh", "-c", &script, "sh"])
+            .args(near)
+            .args(behind)
+            .env("CONNECT", CONNECT)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut input = pasta.stdin.take().unwrap();
+        io::Write::write_all(&mut input, rules.as_bytes()).unwrap();
+        drop(input);
+        let done = pasta.wait_with_output().unwrap();
+        assert!(done.status.success(), "rules {with}");
+        let near = near.map(|at| format!("{at} {}\n", if with { "closed" } else { "reached" }));
+        let behind = behind.map(|at| format!("{at} reached\n"));
+        let expected = near.concat() + &behind.concat();
+        assert_eq!(
+            String::from_utf8(done.stdout).unwrap(),
+            expected,
+            "rules {with}"
+        );
+    }
 }

@@ -32,8 +32,10 @@ pub(in crate::launch::keeper) fn channel() -> (OwnedFd, OwnedFd) {
 pub(in crate::launch::keeper) fn sandbox(mut bwrap: Child, control: OwnedFd) -> Sandbox {
     Sandbox {
         pidfd: pidfd_open(Pid::from_child(&bwrap), PidfdFlags::empty()).unwrap(),
-        errors: bwrap.stderr.take().unwrap(),
+        errors: bwrap.stderr.take().unwrap().into(),
         bwrap,
+        stage: None,
+        network: None,
         control: Some(control),
         first: None,
         sound: None,
@@ -156,4 +158,63 @@ fn an_end_includes_the_boxes_for_sound() {
     drop(open);
     assert_eq!(end(&mut sandbox), Ok(()));
     assert!(sandbox.sound.is_none());
+}
+
+#[test]
+fn a_full_error_pipe_stops_nobody() {
+    let mut command = Command::new("/bin/sh");
+    command.args(["-c", "head -c 200000 /dev/zero >&2; exit 7"]);
+    let errors = errors_of(&mut command).unwrap();
+    let mut child = command.spawn().unwrap();
+    let pidfd = pidfd_open(Pid::from_child(&child), PidfdFlags::empty()).unwrap();
+    let done = ended(&pidfd, Duration::from_secs(5));
+    let _ = child.kill();
+    assert_eq!((child.wait().unwrap().code(), done), (Some(7), true));
+    // It was full, not closed.
+    assert_eq!(rustix::io::read(&errors, &mut [1; 100]), Ok(100));
+}
+
+#[test]
+fn a_warning_of_pasta_does_not_hide_the_error() {
+    let cases = [
+        ("", "net_failed", "pasta ended", None),
+        ("no tap", "net_failed", "no tap", None),
+        (
+            "a warning\nno tap",
+            "net_failed",
+            "a warning",
+            Some("no tap"),
+        ),
+        (
+            "a warning\nno namespace",
+            "no_system",
+            "a warning",
+            Some("no namespace"),
+        ),
+    ];
+    for (text, code, reason, detail) in cases {
+        let mut command = Command::new("/bin/sh");
+        command.args(["-c", r#"printf %s "$0" >&2"#, text]);
+        let mut bwrap = command.stderr(Stdio::piped()).spawn().unwrap();
+        bwrap.wait().unwrap();
+        let (ours, _theirs) = channel();
+        let pidfd = pidfd_open(rustix::process::getpid(), PidfdFlags::empty()).unwrap();
+        let mut sandbox = Sandbox {
+            pidfd,
+            errors: bwrap.stderr.take().unwrap().into(),
+            bwrap,
+            stage: None,
+            network: Some(Network::default()),
+            control: Some(ours),
+            first: None,
+            sound: None,
+            last: vec![],
+        };
+        let error = sandbox.ended();
+        assert_eq!((error.code, error.args[0].1.as_str()), (code, reason));
+        match detail {
+            Some(line) => assert!(error.detail.unwrap().contains(line), "{text}"),
+            None => assert_eq!(error.detail, None),
+        }
+    }
 }

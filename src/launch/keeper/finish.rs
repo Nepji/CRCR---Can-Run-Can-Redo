@@ -75,8 +75,7 @@ pub(super) fn end(
             let _ = shutdown(control, Shutdown::Write);
         }
     }
-    let first = sandbox.first.as_ref().map(|first| &first.pidfd);
-    for pidfd in [Some(&sandbox.pidfd), first].into_iter().flatten() {
+    for (_, pidfd) in processes(sandbox) {
         // Whatever goes wrong here shows below as a process that is still there.
         let _ = pidfd_send_signal(pidfd, Signal::KILL);
     }
@@ -87,11 +86,9 @@ pub(super) fn end(
         sandbox.sound = None;
     }
     if !ended {
-        let left = sandbox.first.as_ref().map(|first| first.pid);
-        return Err(format!(
-            "process {}",
-            left.unwrap_or(sandbox.bwrap.id() as i32)
-        ));
+        let all = processes(sandbox);
+        let left = all.iter().find(|(_, pidfd)| runs(pidfd));
+        return Err(left.unwrap_or(&all[0]).0.clone());
     }
     if !quiet {
         return Err("the sound server".into());
@@ -101,23 +98,38 @@ pub(super) fn end(
     Ok(())
 }
 
-/// `bwrap`, pid 1 and the boxes for sound, as far as they still run.
-pub(super) fn left(sandbox: &Sandbox) -> Vec<&OwnedFd> {
-    let mut left = vec![&sandbox.pidfd];
-    left.extend(sandbox.first.as_ref().map(|first| &first.pidfd));
-    left.extend(sandbox.sound.iter().flat_map(Sound::pidfds));
-    left.retain(|pidfd| {
-        let mut fds = [PollFd::new(*pidfd, PollFlags::IN)];
-        poll_until(&mut fds, Instant::now()) != Ok(1)
-    });
-    left
+/// Pid 1, `bwrap` and `pasta`, as far as they are known, with their names; never empty.
+fn processes(sandbox: &Sandbox) -> Vec<(String, &OwnedFd)> {
+    let named = |pid: i32| format!("process {pid}");
+    let mut all = vec![];
+    all.extend((sandbox.first.iter()).map(|first| (named(first.pid), &first.pidfd)));
+    all.extend((sandbox.stage.iter()).map(|(pid, pidfd)| (named(pid.as_raw_pid()), pidfd)));
+    let child = named(sandbox.bwrap.id() as i32);
+    let child = match sandbox.network {
+        Some(_) => format!("pasta ({child})"),
+        None => child,
+    };
+    all.push((child, &sandbox.pidfd));
+    all
 }
 
-/// End of file on the channel, `bwrap` and pid 1 ended; false after `limit`.
+pub(super) fn runs(pidfd: &OwnedFd) -> bool {
+    poll_until(&mut [PollFd::new(pidfd, PollFlags::IN)], Instant::now()) != Ok(1)
+}
+
+/// Those that still run.
+pub(super) fn left(sandbox: &Sandbox) -> Vec<&OwnedFd> {
+    let all = processes(sandbox).into_iter().map(|(_, pidfd)| pidfd);
+    let all = all.chain(sandbox.sound.iter().flat_map(Sound::pidfds));
+    all.filter(|pidfd| runs(pidfd)).collect()
+}
+
+/// End of file on the channel, all processes ended; false after `limit`.
 fn settled(sandbox: &mut Sandbox, abandoned: &mut Vec<Abandoned>, limit: Duration) -> bool {
     let until = Instant::now() + limit;
     let mut processes: Vec<&OwnedFd> = vec![&sandbox.pidfd];
     processes.extend(sandbox.first.as_ref().map(|first| &first.pidfd));
+    processes.extend(sandbox.stage.as_ref().map(|(_, pidfd)| pidfd));
     loop {
         let mut waiting = processes.clone();
         waiting.extend(&sandbox.control);
