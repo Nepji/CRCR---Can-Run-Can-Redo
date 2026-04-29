@@ -4,6 +4,10 @@ A tool for Linux that turns a folder into a sandbox: programs started from it wi
 
 **State: skeleton.** The commands exist, but none of them isolates or starts anything yet. Do not use it for protection.
 
+## Known limits
+While a program with a window runs, it may be able to read and replace the clipboard, also without focus, and to draw over
+the desktop, a false password prompt included. This depends on the desktop; the sandbox does not stop it.
+
 ## Build
 Rust 1.101.0 with the target `x86_64-unknown-linux-musl`:
 ```

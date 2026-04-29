@@ -1,17 +1,14 @@
 //! The keeper of a running sandbox (ADR 3.3, 3.5). Clients, and all that comes from inside, are not trusted.
 use super::chain::{Sandbox, build_failed};
-use super::client::{self, limit_name};
 use super::finish::{self, Abandoned};
 use super::{SOCKET, VERSION, busy, note, poll_until, processes, refused, remove};
-use crate::engines::Parts;
 use crate::error::{Error, Kind, Result, Warning};
-use crate::launch::plan::Plan;
 use crate::launch::protocol::{
     Access, FromClient, FromKeeper, FromSupervisor, MAX_HOSTILE, MAX_PACKET, Note, Notice,
     ToSupervisor, receive, send,
 };
-use crate::launch::stage;
-use crate::names::{decode, encode_path};
+use crate::launch::{stage, wayland};
+use crate::names::decode;
 use crate::policy::forbidden::io_failed;
 use crate::store::lock::{self, Lock};
 use crate::sys;
@@ -48,26 +45,28 @@ pub(super) struct Place {
     pub listener: OwnedFd,
     /// Of `keeper.sock`.
     pub inode: u64,
+    /// Without it the compositor takes no new client on `wayland.sock`.
+    pub context: Option<OwnedFd>,
 }
 
 /// What a join must agree with, and what `info` tells.
 pub(super) struct Known {
-    id: String,
-    folder: String,
-    engine: String,
-    limits: Vec<String>,
-    access: Option<Access>,
+    pub id: String,
+    pub folder: String,
+    pub engine: String,
+    pub limits: Vec<String>,
+    pub access: Option<Access>,
     /// For a program that ends with an error.
-    hints: Vec<Note>,
+    pub hints: Vec<Note>,
 }
 
 /// Texts in `%XX` form.
 pub(super) struct Program {
-    name: String,
-    argv: Vec<String>,
-    cwd: String,
+    pub name: String,
+    pub argv: Vec<String>,
+    pub cwd: String,
     /// 0, 1, 2 and, with a terminal, its other end.
-    files: Vec<OwnedFd>,
+    pub files: Vec<OwnedFd>,
 }
 
 struct Client {
@@ -121,49 +120,6 @@ pub(super) fn listen(dir: BorrowedFd<'_>, path: &Path) -> Result<(OwnedFd, u64)>
     start_listening(&listener, 64).map_err(failed)?;
     let file = statat(dir, SOCKET, AtFlags::SYMLINK_NOFOLLOW).map_err(failed)?;
     Ok((listener, file.st_ino))
-}
-
-pub(super) fn describe(plan: &Plan, parts: &Parts, files: Vec<OwnedFd>) -> (Known, Program) {
-    let FromClient::Join {
-        program,
-        argv,
-        cwd,
-        engine,
-        limits,
-        access,
-    } = client::join(plan, parts)
-    else {
-        unreachable!()
-    };
-    let full = |path: &Path| {
-        let path: PathBuf = plan.root.path.join(path).components().collect();
-        encode_path(&path)
-    };
-    let hints = plan.unit.limits.iter().map(|active| {
-        let args = [
-            ("limit", limit_name(active.limit).into()),
-            ("folder", full(&active.from)),
-        ];
-        Note {
-            code: "hint_possible".into(),
-            args: args.map(|(name, value)| (name.to_string(), value)).into(),
-        }
-    });
-    let unit = Known {
-        id: plan.unit.id.clone(),
-        folder: full(&plan.unit.folder),
-        engine,
-        limits,
-        access,
-        hints: hints.collect(),
-    };
-    let program = Program {
-        name: program,
-        argv,
-        cwd,
-        files,
-    };
-    (unit, program)
 }
 
 impl Keeper {
@@ -301,6 +257,7 @@ impl Keeper {
             }
             return false;
         }
+        self.place.context = None;
         // Before the listener is closed: a name without a keeper would allow a second start. Without
         // `lock` the names may belong to that start already.
         let place = &self.place;
@@ -309,7 +266,7 @@ impl Keeper {
                 .is_ok_and(|file| file.st_ino == place.inode)
         };
         if self.lock.is_some() || ours() {
-            let names = [stage::SOCKET, SOCKET, processes::RECORD];
+            let names = [stage::SOCKET, SOCKET, wayland::SOCKET, processes::RECORD];
             // Best effort: the next start removes them too.
             let _ = remove(place.dir.as_fd(), &place.path, &names);
         }

@@ -27,6 +27,9 @@ fn a_join_after_idle_is_not_lost() {
 #[test]
 fn at_stopped_the_locks_and_names_are_free() {
     let mut world = World::new("free");
+    let (compositor, context) = rustix::pipe::pipe().unwrap();
+    world.keeper.place.context = Some(context);
+    fs::write(world.folder.join("unit").join(wayland::SOCKET), "").unwrap();
     let program = world.running();
     let runtime = world.keeper.place.runtime.try_clone().unwrap();
     let ended = FromSupervisor::Exited {
@@ -61,11 +64,14 @@ fn at_stopped_the_locks_and_names_are_free() {
     lock::take(runtime.as_fd(), "lock", COPY).unwrap();
     assert!(is_free(&runtime));
     assert!(!world.folder.join("unit").join(SOCKET).exists());
+    assert!(!world.folder.join("unit").join(wayland::SOCKET).exists());
+    assert_eq!(File::from(compositor).read(&mut [0]).unwrap(), 0);
 }
 
 #[test]
 fn a_failed_end_keeps_the_unit_closed() {
     let mut world = World::new("stuck");
+    world.keeper.place.context = Some(channel().0);
     let program = world.running();
     let runtime = world.keeper.place.runtime.try_clone().unwrap();
     let stop = world.client();
@@ -78,6 +84,7 @@ fn a_failed_end_keeps_the_unit_closed() {
     lock::take(runtime.as_fd(), "lock", COPY).unwrap();
     assert!(!is_free(&runtime));
     assert!(world.folder.join("unit").join(SOCKET).exists());
+    assert!(world.keeper.place.context.is_some());
     assert!(!world.keeper.ending());
     let client = world.client();
     say(&client, &FromClient::Info {});

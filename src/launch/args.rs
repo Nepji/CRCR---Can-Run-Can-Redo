@@ -16,7 +16,7 @@ use places::{FOLDER, access, folder, has_lock, identity, unit_place};
 use rustix::fs::{CWD, FileType, OFlags};
 use std::ffi::{OsStr, OsString};
 use std::io::ErrorKind;
-use std::os::fd::{AsRawFd, OwnedFd};
+use std::os::fd::{AsRawFd, BorrowedFd, OwnedFd};
 use std::os::unix::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 mod places;
@@ -27,7 +27,7 @@ pub(super) use places::open;
 pub struct Given<'a> {
     /// None: no network.
     pub resolv_conf: Option<&'a str>,
-    pub wayland: Option<&'a Path>,
+    pub wayland: Option<BorrowedFd<'a>>,
     pub sound: Option<&'a Path>,
 }
 #[derive(Debug, Default)]
@@ -178,11 +178,10 @@ pub(super) fn build_with(plan: &Plan, given: &Given, host: &Host) -> Result<Bwra
     unit_places(&mut bwrap, plan)?;
     let sound = given.sound.filter(|_| !viewer);
     if let Some(socket) = given.wayland {
-        bwrap.add(&[
-            "--ro-bind",
-            &encode_path(socket),
-            &format!("{run}/wayland-0"),
-        ]);
+        let place = format!("{run}/wayland-0");
+        let socket = socket.try_clone_to_owned();
+        let socket = socket.map_err(|error| io_failed(Path::new(&place), error))?;
+        bwrap.give("--ro-bind-fd", socket, &place);
     }
     if let Some(socket) = sound {
         bwrap.add(&[

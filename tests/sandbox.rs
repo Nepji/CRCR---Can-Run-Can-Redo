@@ -4,6 +4,7 @@ mod sandbox {
     mod world;
     mod launch {
         mod cleanup;
+        mod display;
         mod join;
         mod once;
         mod open;
@@ -21,6 +22,7 @@ mod sandbox {
     }
     mod hostile {
         mod channel;
+        mod display;
         mod kernel;
         mod network;
         mod pins;

@@ -12,11 +12,13 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
+mod compositor;
 mod launch;
 mod processes;
+pub use compositor::{Compositor, reach};
 pub use launch::{Launch, Run};
-use processes::{below, proc, processes};
-pub use processes::{children, kill, one_sandbox_at_most, until};
+pub use processes::{below, children, kill, one_sandbox_at_most, until};
+use processes::{proc, processes};
 
 pub const PROBE: &str = include_str!("probes/probe.py");
 const PYTHON: &str = "/usr/bin/python3";

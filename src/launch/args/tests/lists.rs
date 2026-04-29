@@ -149,16 +149,17 @@ fn display_and_sound() {
     let plan = planned(games(&tmp, &[(".", NO)]), ".", &[], native());
     let mut host = host(&tmp);
     host.gpu.env = vec![("NAME".into(), "100%".into()), ("BAD".into(), "@1".into())];
+    let socket = std::fs::File::open("/dev/null").unwrap();
     let given = Given {
         resolv_conf: Some(""),
-        wayland: Some(Path::new("/r/w")),
+        wayland: Some(socket.as_fd()),
         sound: Some(Path::new("/r/s")),
     };
     let bwrap = built_as(&plan, &given, &host);
     let mut expected = list(
         false,
         &format!(
-            "{ROOT} --bind-fd @11 /home/user --ro-bind /r/w /run/user/1234/wayland-0 \
+            "{ROOT} --bind-fd @11 /home/user --ro-bind-fd @12 /run/user/1234/wayland-0 \
              --ro-bind /r/s /run/user/1234/pulse/native"
         ),
     );

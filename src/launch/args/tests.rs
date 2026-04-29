@@ -4,6 +4,7 @@ use crate::launch::plan::tests::{NO, engine, games, planned, viewed};
 use crate::names::{decode, encode_path};
 use crate::policy::forbidden::tests::{Tmp, code};
 use std::collections::BTreeSet;
+use std::os::fd::AsFd;
 
 mod lists;
 mod swaps;
@@ -83,8 +84,7 @@ fn built_as(plan: &Plan, given: &Given, host: &Host) -> Bwrap {
     let tops = ["bin", "sbin", "lib", "lib32", "lib64", "libx32", "usr"];
     let mut allowed: BTreeSet<String> = tops.iter().map(|name| format!("/{name}")).collect();
     allowed.extend(["/dev/ntsync", "/sys/devices/system/cpu"].map(String::from));
-    let sockets = [given.wayland, given.sound].into_iter().flatten();
-    allowed.extend(sockets.map(encode_path));
+    allowed.extend(given.sound.map(encode_path));
     for source in sources(&bwrap.args) {
         assert!(allowed.contains(source), "{source}");
     }
@@ -218,14 +218,15 @@ fn viewer() {
     let id = "a".repeat(32);
     let copy = tmp.file(format!("data/crcr/open/{id}/file/x.pdf"), "");
     let plan = viewed(&tmp, &copy).unwrap();
+    let socket = std::fs::File::open("/dev/null").unwrap();
     let given = Given {
         resolv_conf: Some("nameserver 1.1.1.1\n"),
-        wayland: Some(Path::new("/run/user/1234/way%")),
+        wayland: Some(socket.as_fd()),
         sound: Some(Path::new("/run/sound")),
     };
     let bwrap = built_as(&plan, &given, &host(&tmp));
     let places = "--bind-fd @10 /sandbox --perms 0700 --tmpfs /home/user \
-                  --ro-bind /run/user/1234/way%25 /run/user/1234/wayland-0";
+                  --ro-bind-fd @11 /run/user/1234/wayland-0";
     assert_eq!(middle(&bwrap), places);
     assert_eq!((bwrap.pins, bwrap.masks), (vec!["/sandbox".into()], vec![]));
     assert!(bwrap.args.contains(&"--unshare-net".into()));

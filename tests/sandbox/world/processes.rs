@@ -31,7 +31,7 @@ pub fn children(pid: i32) -> Vec<i32> {
         .collect()
 }
 
-pub(super) fn below(pid: i32) -> Vec<i32> {
+pub fn below(pid: i32) -> Vec<i32> {
     let mut all = children(pid);
     let deeper: Vec<i32> = all.iter().flat_map(|&pid| below(pid)).collect();
     all.extend(deeper);

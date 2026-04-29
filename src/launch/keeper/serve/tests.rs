@@ -80,6 +80,7 @@ impl World {
             path: folder.join("unit"),
             listener,
             inode: 0,
+            context: None,
             runtime,
         };
         let lock = lock::take(place.runtime.as_fd(), "lock", COPY).unwrap();

@@ -270,7 +270,8 @@ fn build(cancel: &Cancel<'_>) -> Result<(Keeper, Program, Result<()>)> {
     let dir = lock::make(runtime.as_fd(), &id)?;
     let path = path.join(&id);
     processes::wait_gone(runtime.as_fd(), Some(&id))?;
-    remove(dir.as_fd(), &path, &[SOCKET, stage::SOCKET])?;
+    let old = [SOCKET, stage::SOCKET, wayland::SOCKET];
+    remove(dir.as_fd(), &path, &old)?;
 
     let no_net = (plan.unit.limits.iter()).any(|active| active.limit == Limit::NoNet);
     let mut network = if no_net {
@@ -280,14 +281,12 @@ fn build(cancel: &Cancel<'_>) -> Result<(Keeper, Program, Result<()>)> {
         let folder: PathBuf = folder.components().collect();
         Some(network::prepare(&encode_path(&folder))?)
     };
+    let (display, no_display) = wayland::connect(dir.as_fd(), &id, parts.needs_display)?;
     let sound = sound::start(dir.as_fd(), &path);
-    if wayland::connect(&path)?.is_some() {
-        return Err(Error::not_built());
-    }
     let given = Given {
         sound: sound.as_ref().ok().map(|sound| sound.socket.as_path()),
         resolv_conf: network.as_ref().map(|network| network.resolv_conf.as_str()),
-        ..Given::default()
+        wayland: display.as_ref().map(|display| display.socket.as_fd()),
     };
     let mut bwrap = args::build(&plan, &given)?;
     let missing = || no_system("bwrap not found".into());
@@ -301,20 +300,21 @@ fn build(cancel: &Cancel<'_>) -> Result<(Keeper, Program, Result<()>)> {
     if let Some(network) = &mut network {
         warnings.append(&mut network.warnings);
     }
+    warnings.extend(no_display);
     if let Err(reason) = &sound {
         warnings.push(Warning {
             code: "silent",
             args: vec![("reason", reason.clone())],
         });
     }
-    let (unit, program) = serve::describe(&plan, &parts, files);
+    let (unit, program) = client::describe(&plan, &parts, files);
     drop(plan);
 
     let own = own()?;
     let (listener, inode) = serve::listen(dir.as_fd(), &path)?;
     let mut sandbox = Sandbox::spawn(&path, &own, network).inspect_err(|_| {
         // Best effort: the next start removes it too.
-        let _ = remove(dir.as_fd(), &path, &[SOCKET]);
+        let _ = remove(dir.as_fd(), &path, &[SOCKET, wayland::SOCKET]);
     })?;
     sandbox.sound = sound.ok();
     let ready = sandbox.ready(dir.as_fd(), &tools, bwrap, cancel, &LIMITS);
@@ -324,6 +324,7 @@ fn build(cancel: &Cancel<'_>) -> Result<(Keeper, Program, Result<()>)> {
         path,
         listener,
         inode,
+        context: display.and_then(|display| display.context),
     };
     let keeper = Keeper::new(
         sandbox, place, unit, env, warnings, parts.stop, running, lock,

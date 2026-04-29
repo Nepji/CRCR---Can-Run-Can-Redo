@@ -1,5 +1,6 @@
 //! What a command says to a keeper, and how it finds one.
 use super::chain::build_failed;
+use super::serve::{Known, Program};
 use super::{SOCKET, VERSION, busy, poll_until};
 use crate::engines::Parts;
 use crate::error::{Error, Kind, Result, Warning};
@@ -17,7 +18,7 @@ use rustix::net::{AddressFamily, SocketFlags, SocketType, connect, socket_with};
 use rustix::process::geteuid;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 const ANSWER: Duration = Duration::from_secs(2);
@@ -95,6 +96,49 @@ pub fn join(plan: &Plan, parts: &Parts) -> FromClient {
         limits,
         access: plan.access(),
     }
+}
+
+pub(super) fn describe(plan: &Plan, parts: &Parts, files: Vec<OwnedFd>) -> (Known, Program) {
+    let FromClient::Join {
+        program,
+        argv,
+        cwd,
+        engine,
+        limits,
+        access,
+    } = join(plan, parts)
+    else {
+        unreachable!()
+    };
+    let full = |path: &Path| {
+        let path: PathBuf = plan.root.path.join(path).components().collect();
+        encode_path(&path)
+    };
+    let hints = plan.unit.limits.iter().map(|active| {
+        let args = [
+            ("limit", limit_name(active.limit).into()),
+            ("folder", full(&active.from)),
+        ];
+        Note {
+            code: "hint_possible".into(),
+            args: args.map(|(name, value)| (name.to_string(), value)).into(),
+        }
+    });
+    let unit = Known {
+        id: plan.unit.id.clone(),
+        folder: full(&plan.unit.folder),
+        engine,
+        limits,
+        access,
+        hints: hints.collect(),
+    };
+    let program = Program {
+        name: program,
+        argv,
+        cwd,
+        files,
+    };
+    (unit, program)
 }
 
 pub(super) fn limit_name(limit: Limit) -> &'static str {
