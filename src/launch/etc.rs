@@ -112,9 +112,14 @@ fn files(bwrap: &mut Bwrap, host: &Host, name: &Path, level: u8) -> Result<()> {
     Ok(())
 }
 
-fn nvidia(path: &Path) -> bool {
+pub(super) fn nvidia(path: &Path) -> bool {
     let name = path.as_os_str().as_bytes().to_ascii_lowercase();
     name.windows(6).any(|part| part == b"nvidia")
+}
+
+pub(super) fn missing(error: &io::Error) -> bool {
+    matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory)
+        || Errno::from_io_error(error) == Some(Errno::LOOP)
 }
 
 fn on_disk(host: &Host, path: &Path) -> PathBuf {
@@ -127,12 +132,7 @@ fn resolved(host: &Host, name: &Path, certificates: bool) -> Result<Option<PathB
     let found = std::fs::canonicalize(&path).and_then(|real| Ok((real.metadata()?, real)));
     let (kind, disk) = match found {
         Ok((meta, real)) => (meta.file_type(), real),
-        Err(error)
-            if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory)
-                || Errno::from_io_error(&error) == Some(Errno::LOOP) =>
-        {
-            return Ok(None);
-        }
+        Err(error) if missing(&error) => return Ok(None),
         Err(error) => return Err(io_failed(&path, error)),
     };
     let Ok(real) = disk
