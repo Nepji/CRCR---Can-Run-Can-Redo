@@ -218,3 +218,20 @@ fn a_stuck_keeper_ends_with_what_was_left() {
     killer.join().unwrap();
     assert!(is_free(&runtime));
 }
+
+#[test]
+fn every_start_carries_the_xwayland_arguments() {
+    let mut world = World::new("xwayland");
+    let args = Some(vec!["-terminate".to_string()]);
+    world.keeper.xwayland.clone_from(&args);
+    // The first one joins too: both go through `start`. Both stay: one that leaves is signalled.
+    let clients = [world.client(), world.client()];
+    for client in &clients {
+        say(client, &join());
+        world.turn();
+        let Some(ToSupervisor::Start { xwayland, .. }) = heard(&world.inside) else {
+            panic!("no start");
+        };
+        assert_eq!(xwayland, args);
+    }
+}

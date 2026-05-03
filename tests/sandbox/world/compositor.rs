@@ -1,5 +1,6 @@
 //! An invisible compositor of the test's own, never the one of the user.
-use super::{PYTHON, World, until};
+use super::{PYTHON, World, below, kill, until};
+use rustix::process::Signal;
 use std::fs::{self, File};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
@@ -33,6 +34,13 @@ impl Compositor {
             reach(&compositor.socket).is_ok()
         });
         compositor
+    }
+
+    /// From now on it answers nobody; it still ends with this value.
+    pub fn freeze(&self) {
+        for pid in below(self.child.id().try_into().unwrap()) {
+            kill(pid, Signal::STOP);
+        }
     }
 }
 

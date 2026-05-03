@@ -1,9 +1,11 @@
-//! A compositor that is broken or offers too much: the program starts, without a display.
-use crate::sandbox::world::World;
+//! A compositor that is broken or offers too much: the program starts, without a display. And the
+//! host's X11 sockets stay outside.
+use crate::sandbox::world::{Compositor, World, X11};
 use std::fs::File;
 use std::io::Write;
 use std::os::fd::AsRawFd;
-use std::os::unix::net::UnixListener;
+use std::os::linux::net::SocketAddrExt;
+use std::os::unix::net::{SocketAddr, UnixListener};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -75,4 +77,46 @@ fn too_much_without_a_context() {
         said.contains("wayland_open") && said.contains("zwlr_layer_shell_v1"),
         "{said}"
     );
+}
+
+/// Stand-ins for the two sockets of a host's X server, under names that no real one has.
+#[test]
+#[ignore = "needs a real sandbox"]
+fn the_hosts_x11_stays_outside() {
+    let world = World::new("x11-host");
+    let client = world.program("home/Box/x11", X11);
+    let folder = std::env::temp_dir().join(format!("crcr-x11-host-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("X0");
+    let _ = std::fs::remove_file(&path);
+    let _by_path = UnixListener::bind(&path).unwrap();
+    let name = format!("/tmp/.X11-unix/X0-crcr-{}", std::process::id());
+    let address = SocketAddr::from_abstract_name(&name).unwrap();
+    let _abstract = UnixListener::bind_addr(&address).unwrap();
+    let ops = [
+        format!("reach={}", path.display()),
+        format!("reach=abstract:{name}"),
+    ];
+
+    // Reached from outside first, or "shut" would show nothing.
+    let mut host = world.command(client, &[]);
+    host.args(&ops);
+    assert_eq!(world.answers(host, &["path", "abstract"]), ["open", "open"]);
+
+    let compositor = Compositor::new(&world);
+    world.gate("home/Box/gate");
+    let mut command = world.crcr(&["run", "@home/Box/x11", "--", "hold"]);
+    command
+        .args(&ops)
+        .env("WAYLAND_DISPLAY", &compositor.socket);
+    command.env("DISPLAY", ":77");
+    let mut run = world.start(command);
+    run.until("the X11 client", || !world.read("home/Box/up").is_empty());
+    assert_eq!(world.read("home/Box/up"), "X0");
+    world.open_gate("home/Box/gate");
+    let run = run.finish();
+    assert_eq!(run.code(), 0, "{}{}", run.out, run.err);
+    assert_eq!(run.out, "held\nshut\nshut\n");
+    std::fs::remove_dir_all(&folder).unwrap();
+    world.clean();
 }

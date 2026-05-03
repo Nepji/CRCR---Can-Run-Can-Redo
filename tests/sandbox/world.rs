@@ -17,10 +17,11 @@ mod launch;
 mod processes;
 pub use compositor::{Compositor, reach};
 pub use launch::{Launch, Run};
-pub use processes::{below, children, kill, one_sandbox_at_most, until};
+pub use processes::{below, children, kill, one_sandbox_at_most, until, xwaylands};
 use processes::{proc, processes};
 
 pub const PROBE: &str = include_str!("probes/probe.py");
+pub const X11: &str = include_str!("probes/x11.py");
 const PYTHON: &str = "/usr/bin/python3";
 /// The longest that `crcr` itself may take: 20 s for a lock, 40 s for a start.
 const LONGEST: u64 = 65;

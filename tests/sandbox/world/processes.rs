@@ -67,3 +67,12 @@ pub fn one_sandbox_at_most() {
     let all = supervisors();
     assert!(all.len() < 2, "two sandboxes at once: {all:?}");
 }
+
+/// The private Xwayland servers of a keeper, without the copies that a server forks for a moment.
+pub fn xwaylands(keeper: i32) -> Vec<i32> {
+    let mut all = below(keeper);
+    all.retain(|&pid| proc(pid, "comm").is_some_and(|name| name == "Xwayland\n"));
+    let copies: Vec<i32> = all.iter().flat_map(|&pid| children(pid)).collect();
+    all.retain(|pid| !copies.contains(pid));
+    all
+}

@@ -222,33 +222,6 @@ fn many_programs_give_one_idle() {
     assert_eq!(sup.end(), Some(0));
 }
 
-/// Processor time in clock ticks.
-fn ticks(pid: u32) -> u64 {
-    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
-    let fields = stat.rsplit(')').next().unwrap().split_whitespace();
-    fields
-        .skip(11)
-        .take(2)
-        .map(|field| field.parse::<u64>().unwrap())
-        .sum()
-}
-
-#[test]
-fn no_display_without_a_listener() {
-    let (mut sup, _) = Sup::ready("");
-    let mut msg = start(1, &["true"]);
-    if let ToSupervisor::Start { xwayland, .. } = &mut msg {
-        *xwayland = Some(vec!["-terminate".into()]);
-    }
-    sup.start(&msg);
-    // The stub gives no listener: no notice between these.
-    sup.expect(FromSupervisor::Started { job: 1 });
-    sup.ended(1, Some(0), None);
-    let before = ticks(sup.child.id());
-    std::thread::sleep(Duration::from_secs(1));
-    assert!(ticks(sup.child.id()) - before <= 5, "busy loop");
-}
-
 #[test]
 fn xwayland_states() {
     use {XAction as A, XEvent as E, XState as S};
@@ -286,10 +259,6 @@ fn xwayland_states() {
     step(E::Spawned, 0, A::Nothing, starting);
     step(E::Ended, 1, A::Close, Some(S::Off));
     step(E::Failed, 1, A::Nothing, Some(S::Off));
-
-    let mut x = XStatus::default();
-    assert_eq!(x.step(E::Unavailable, now), A::Nothing);
-    assert_eq!(x.state, S::Off);
 }
 
 #[test]

@@ -89,6 +89,8 @@ pub(super) struct Keeper {
     place: Place,
     unit: Known,
     env: Vec<(String, String)>,
+    /// Arguments of the private Xwayland.
+    pub(super) xwayland: Option<Vec<String>>,
     warnings: Vec<Warning>,
     stop_argv: Vec<String>,
     running: Option<Lock>,
@@ -139,6 +141,7 @@ impl Keeper {
             place,
             unit,
             env,
+            xwayland: None,
             warnings,
             stop_argv,
             running: Some(running),

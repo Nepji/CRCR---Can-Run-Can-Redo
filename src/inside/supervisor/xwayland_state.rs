@@ -3,6 +3,7 @@ use super::Supervisor;
 use crate::error::Result;
 use crate::inside::xwayland;
 use crate::launch::protocol::Notice;
+use crate::sys;
 use rustix::io::Errno;
 use std::os::fd::AsFd;
 use std::time::{Duration, Instant};
@@ -22,8 +23,6 @@ pub(super) enum XState {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum XEvent {
-    /// There is no Xwayland to start.
-    Unavailable,
     Spawned,
     Number,
     Failed,
@@ -34,9 +33,9 @@ pub(super) enum XEvent {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum XAction {
     Nothing,
-    /// Refuse the waiting clients.
+    /// Refuse the waiting clients, listen again.
     Refuse,
-    /// Refuse them and close the listener.
+    /// Refuse them for good.
     Close,
 }
 
@@ -64,7 +63,6 @@ impl XStatus {
             return XAction::Refuse;
         }
         match (self.state, event) {
-            (S::Listening, E::Unavailable) => self.state = S::Off,
             (S::Listening, E::Spawned) => self.state = S::Starting(now + XWAYLAND_TIME),
             (S::Starting(_), E::Number) => {
                 self.state = S::Running;
@@ -83,7 +81,7 @@ impl Supervisor {
             return Ok(());
         }
         match xwayland::listen() {
-            Ok(listener) => self.listener = listener,
+            Ok(listener) => self.listener = Some(listener),
             Err(error) => self.notice(Notice::XwaylandFailed, &error.to_string())?,
         }
         Ok(())
@@ -94,12 +92,11 @@ impl Supervisor {
             return Ok(());
         };
         let (event, reason) = match xwayland::start(listener.as_fd(), &self.server_args) {
-            Ok(Some(server)) => {
+            Ok(server) => {
                 self.helpers.insert(server.0.id());
                 self.server = Some(server);
                 (XEvent::Spawned, String::new())
             }
-            Ok(None) => (XEvent::Unavailable, String::new()),
             Err(error) => (XEvent::Failed, error.to_string()),
         };
         self.xwayland(event, &reason)
@@ -123,16 +120,15 @@ impl Supervisor {
     pub(super) fn xwayland(&mut self, event: XEvent, reason: &str) -> Result<()> {
         let action = self.x.step(event, Instant::now());
         if action != XAction::Nothing {
-            if let Some((mut child, _)) = self.server.take() {
-                let _ = child.kill();
+            if let Some((child, _)) = self.server.take() {
+                // Its helpers too: they hold the listener.
+                let _ = sys::signal_group(child.id(), libc::SIGKILL);
+            }
+            let old = self.listener.take();
+            if action == XAction::Refuse {
+                self.listener = old.and_then(|old| xwayland::listen_again(old).ok());
             }
             self.notice(Notice::XwaylandFailed, reason)?;
-            if let Some(listener) = &self.listener {
-                let _ = xwayland::refuse(listener.as_fd());
-            }
-            if action == XAction::Close {
-                self.listener = None;
-            }
         }
         Ok(())
     }

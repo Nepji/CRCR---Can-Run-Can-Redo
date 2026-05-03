@@ -354,6 +354,7 @@ fn only_a_linux_program_has_parts() {
     let native = of(Engine::Native).unwrap();
     assert_eq!(native.argv, ["/sandbox/a b", "-x"]);
     assert!(native.env.is_empty() && native.stop.is_empty() && !native.needs_display);
+    assert!(native.needs_xwayland);
     for engine in [Engine::Wine, Engine::Proton("9".into())] {
         assert_eq!(of(engine).unwrap_err().code, "not_built");
     }

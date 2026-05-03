@@ -7,6 +7,8 @@ pub fn parts(_engine: &Installed, file: &Path, args: &[OsString], _first: bool) 
     let argv = std::iter::once(file.into()).chain(args.iter().cloned());
     Ok(Parts {
         argv: argv.collect(),
+        // It may be an X11 program.
+        needs_xwayland: true,
         ..Parts::default()
     })
 }

@@ -39,6 +39,7 @@ mod compare;
 mod finish;
 mod processes;
 mod serve;
+mod xwayland;
 pub(crate) use processes::wait_gone;
 
 const VERSION: &str = include_str!("../../VERSION");
@@ -307,6 +308,9 @@ fn build(cancel: &Cancel<'_>) -> Result<(Keeper, Program, Result<()>)> {
             args: vec![("reason", reason.clone())],
         });
     }
+    // Xwayland is a Wayland client: without that display there is none.
+    let wanted = display.is_some() && parts.needs_xwayland;
+    let xwayland = xwayland::prepare(wanted, &mut env, xwayland::version);
     let (unit, program) = client::describe(&plan, &parts, files);
     drop(plan);
 
@@ -326,9 +330,10 @@ fn build(cancel: &Cancel<'_>) -> Result<(Keeper, Program, Result<()>)> {
         inode,
         context: display.and_then(|display| display.context),
     };
-    let keeper = Keeper::new(
+    let mut keeper = Keeper::new(
         sandbox, place, unit, env, warnings, parts.stop, running, lock,
     );
+    keeper.xwayland = xwayland;
     Ok((keeper, program, ready))
 }
 

@@ -89,7 +89,7 @@ impl Keeper {
             env: self.env.clone(),
             cwd: program.cwd,
             helper: false,
-            xwayland: None,
+            xwayland: self.xwayland.clone(),
         };
         let terminal = program.files.drain(3..).next();
         let nonblocking = terminal.as_ref().map_or(Ok(()), |terminal| {
