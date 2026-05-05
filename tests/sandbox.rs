@@ -19,6 +19,7 @@ mod sandbox {
     }
     mod windows {
         mod replace;
+        mod wine;
     }
     mod hostile {
         mod channel;

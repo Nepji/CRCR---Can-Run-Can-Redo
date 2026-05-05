@@ -293,7 +293,8 @@ impl Drop for World {
                 let _ = kill_process(pid, Signal::KILL);
             }
         }
-        if !std::thread::panicking() {
+        // `CRCR_KEEP=1` leaves the folder, with its Wine prefixes, for a look.
+        if !std::thread::panicking() && std::env::var_os("CRCR_KEEP").is_none() {
             fs::remove_dir_all(&self.base).unwrap();
         }
     }

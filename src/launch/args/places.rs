@@ -118,6 +118,14 @@ pub(super) fn access(target: &Path) -> Result<OwnedFd> {
     Ok(file)
 }
 
+/// Whether the prefix has no entry of this name yet; a link counts and is not followed.
+pub(super) fn missing(prefix: &OwnedFd, name: &str) -> bool {
+    matches!(
+        statat(prefix, name, AtFlags::SYMLINK_NOFOLLOW),
+        Err(Errno::NOENT)
+    )
+}
+
 /// Whether a Proton brings the file that its script locks.
 pub(super) fn has_lock(proton: &OwnedFd) -> bool {
     statat(proton, "dist.lock", AtFlags::SYMLINK_NOFOLLOW)

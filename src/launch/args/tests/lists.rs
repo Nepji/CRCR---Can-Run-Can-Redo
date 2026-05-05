@@ -15,7 +15,7 @@ const HEAD: &str = "--unshare-user --disable-userns --uid 1234 --gid 2345 --unsh
     --tmpfs /run --perms 0700 --dir /run/user/1234 [WINE]--ro-bind /sys/devices/system/cpu \
     /sys/devices/system/cpu --ro-bind-fd [SELF] /run/crcr ";
 const TAIL: &str = " --remount-ro /etc --remount-ro / --setenv HOME /home/user --setenv USER user \
-    --setenv LOGNAME user --setenv PATH /usr/bin:/usr/sbin --setenv XDG_RUNTIME_DIR /run/user/1234 [ENV]--chdir /";
+    --setenv LOGNAME user --setenv PATH /usr/bin:/usr/sbin --setenv LANG C.UTF-8 --setenv XDG_RUNTIME_DIR /run/user/1234 [ENV]--chdir /";
 
 /// `net`: the unit is cut off. No value in these lists holds a space.
 fn list(net: bool, middle: &str) -> Vec<String> {

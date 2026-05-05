@@ -144,6 +144,8 @@ fn environment() {
         ];
         if passes {
             expected.extend([("LANG", value), ("TERM", value)]);
+        } else {
+            expected.push(("LANG", "C.UTF-8"));
         }
         expected.push(("XDG_RUNTIME_DIR", "/run/user/1234"));
         let env: Vec<(&str, &str)> = env.iter().map(|(n, v)| (&**n, &**v)).collect();
@@ -230,7 +232,7 @@ fn viewer() {
     assert_eq!(middle(&bwrap), places);
     assert_eq!((bwrap.pins, bwrap.masks), (vec!["/sandbox".into()], vec![]));
     assert!(bwrap.args.contains(&"--unshare-net".into()));
-    assert_eq!(bwrap.env.len(), 7);
+    assert_eq!(bwrap.env.len(), 8);
     let original = viewed(&tmp, &tmp.file("docs/x.pdf", "")).unwrap();
     let result = build_with(&original, &given, &host(&tmp));
     assert_eq!(code(result), "io_failed");

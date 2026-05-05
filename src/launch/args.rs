@@ -4,7 +4,7 @@ use super::gpu::{self, Gpu};
 use super::plan::{Plan, engine_missing, target};
 use super::view::{self, Step};
 use super::{etc, seccomp, sound};
-use crate::engines::Engine;
+use crate::engines::{Engine, wine};
 use crate::error::{Error, Kind, Result, Warning};
 use crate::names::{decode, encode, encode_path};
 use crate::policy::forbidden::{io_failed, unresolved};
@@ -12,7 +12,7 @@ use crate::policy::unit::{Root, inside, open_entry};
 use crate::store::grants;
 use crate::store::identity::Identity;
 use crate::store::tags::{Entry, Limit};
-use places::{FOLDER, access, folder, has_lock, identity, unit_place};
+use places::{FOLDER, access, folder, has_lock, identity, missing, unit_place};
 use rustix::fs::{CWD, FileType, OFlags};
 use std::ffi::{OsStr, OsString};
 use std::io::ErrorKind;
@@ -204,10 +204,11 @@ pub(super) fn build_with(plan: &Plan, given: &Given, host: &Host) -> Result<Bwra
     bwrap.set("USER", b"user");
     bwrap.set("LOGNAME", b"user");
     bwrap.set("PATH", b"/usr/bin:/usr/sbin");
-    for (name, value) in [("LANG", &host.lang), ("TERM", &host.term)] {
-        if let Some(value) = value.as_deref().and_then(harmless) {
-            bwrap.set(name, value.as_bytes());
-        }
+    // Without any, Wine cannot open a file whose name is not ASCII.
+    let lang = host.lang.as_deref().and_then(harmless);
+    bwrap.set("LANG", lang.unwrap_or("C.UTF-8").as_bytes());
+    if let Some(term) = host.term.as_deref().and_then(harmless) {
+        bwrap.set("TERM", term.as_bytes());
     }
     bwrap.set("XDG_RUNTIME_DIR", run.as_bytes());
     if given.wayland.is_some() {
@@ -301,7 +302,17 @@ fn unit_places(bwrap: &mut Bwrap, plan: &Plan) -> Result<()> {
     bwrap.give("--bind-fd", own("home")?, "/home/user");
     match &plan.engine.engine {
         Engine::Native => {}
-        Engine::Wine => bwrap.give("--bind-fd", own("wine")?, "/prefix"),
+        Engine::Wine => {
+            let prefix = own("wine")?;
+            // The first start is slow and silent.
+            if missing(&prefix, wine::READY) {
+                bwrap.warnings.push(Warning {
+                    code: "wine_first_start",
+                    args: vec![],
+                });
+            }
+            bwrap.give("--bind-fd", prefix, "/prefix");
+        }
         Engine::Proton(_) => {
             let proton = engine_folder(plan)?;
             let lock = has_lock(&proton);

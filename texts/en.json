@@ -47,6 +47,7 @@
   "out_done": "Copied to '{folder}': {n}. These files are still untrusted.",
   "out_refused": "'{file}' cannot be copied: {reason}. Nothing was copied.",
   "silent": "This program runs without sound: {reason}.",
+  "wine_first_start": "Windows is being prepared for this sandbox. This happens once and takes a while.",
   "gpu_software": "Graphics are drawn by the processor, so games will be slow: {reason}.",
   "xwayland_failed": "The private X11 display did not start: {reason}. Proton games and older programs cannot show windows and may end at once. Wine 11 can often draw without it.",
   "x11_only": "This program needs a window, but this desktop offers only X11, which cannot be isolated. Nothing was started.",
