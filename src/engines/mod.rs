@@ -43,6 +43,14 @@ pub fn parts(engine: &Installed, file: &Path, args: &[OsString], first: bool) ->
         Engine::Native => native::parts(engine, file, args, first),
     }
 }
+/// Whether the host file `file` cannot do without a display.
+pub fn needs_window(engine: &Installed, file: &Path) -> bool {
+    match engine.engine {
+        Engine::Wine => wine::needs_window(file),
+        Engine::Proton(_) => true,
+        Engine::Native => false,
+    }
+}
 /// Wine, then every Proton in the order of ADR 2.7; `native` is not in the list.
 pub fn installed() -> Result<Vec<Installed>> {
     Ok(find::installed_in(&Places::load()?))

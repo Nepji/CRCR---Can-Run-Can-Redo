@@ -1,6 +1,7 @@
 use super::*;
-use crate::engines::Engine;
+use crate::engines::{Engine, needs_window};
 use crate::policy::forbidden::tests::{Tmp, chmod};
+use rustix::fs::{CWD, FileType, Mode, mknodat};
 use std::fs;
 use std::os::unix::ffi::OsStringExt;
 use std::os::unix::process::CommandExt;
@@ -37,10 +38,96 @@ fn a_wine_below_usr() {
     assert_eq!(made.env, env.map(|(k, v)| (k.into(), v.into())));
     assert_eq!(made.stop, ["/usr/bin/wineserver", "-k"]);
     assert!(made.mounts.is_empty() && !made.needs_display);
-    for name in ["/sandbox/a.msi", "/sandbox/a.BAT", "/sandbox/.bat"] {
-        let refused = parts(&usr, Path::new(name), &[], true).unwrap_err();
-        assert_eq!(refused.code, "not_built", "{name}");
+}
+
+#[test]
+fn a_package_and_a_batch_get_windows_paths() {
+    let usr = engine("/usr");
+    let args = [OsString::from("/qn a/b")];
+    let made = |name: &[u8]| {
+        let file = PathBuf::from(OsString::from_vec(name.to_vec()));
+        parts(&usr, &file, &args, true)
+    };
+    for (file, start, path) in [
+        (
+            &b"/sandbox/a b/\xff.MsI"[..],
+            ["msiexec", "/i"],
+            &b"Z:\\sandbox\\a b\\\xff.MsI"[..],
+        ),
+        (b"/sandbox/.BAT", ["start", "/exec"], b"Z:\\sandbox\\.BAT"),
+    ] {
+        let mut expected = start.map(OsString::from).to_vec();
+        expected.push(OsString::from_vec(path.to_vec()));
+        expected.extend(args.clone());
+        assert_eq!(made(file).unwrap().argv[4..], expected);
     }
+    for name in [
+        &br"/sandbox/a\b.msi"[..],
+        br"/sandbox/a\b/c.bat",
+        br#"/sandbox/a"b.msi"#,
+        br#"/sandbox/a"b/c.bat"#,
+    ] {
+        let refused = made(name).unwrap_err();
+        assert_eq!(refused.code, "engine_wrong");
+        assert_eq!(refused.detail.as_deref(), Some(r#"\ or " in the path"#));
+    }
+    // Only these two are rewritten.
+    assert!(made(br#"/sandbox/a\"b.exe"#).is_ok());
+}
+
+/// The least of a program that `needs_window` reads.
+fn header(magic: u16, subsystem: u16) -> Vec<u8> {
+    let mut bytes = vec![0; 64 + 94];
+    bytes[..2].copy_from_slice(b"MZ");
+    bytes[0x3c] = 64;
+    bytes[64..68].copy_from_slice(b"PE\0\0");
+    bytes[64 + 24..64 + 26].copy_from_slice(&magic.to_le_bytes());
+    bytes[64 + 92..].copy_from_slice(&subsystem.to_le_bytes());
+    bytes
+}
+
+#[test]
+fn only_a_console_program_and_a_batch_need_no_window() {
+    let tmp = Tmp::new("wine-tests", "window");
+    let wine = engine("/usr");
+    let needs = |name: &str, bytes: &[u8]| needs_window(&wine, &tmp.file(name, bytes));
+    for magic in [0x10b, 0x20b] {
+        assert!(needs("gui.exe", &header(magic, 2)));
+        assert!(!needs("console.EXE", &header(magic, 3)));
+    }
+    let console = header(0x20b, 3);
+    let broken = |at: usize, with: &[u8]| {
+        let mut bytes = console.clone();
+        bytes[at..at + with.len()].copy_from_slice(with);
+        bytes
+    };
+    for (case, bytes) in [
+        ("empty", vec![]),
+        ("short", b"MZ".to_vec()),
+        ("far", broken(0x3c, &[0xff; 4])),
+        ("cut", console[..console.len() - 1].to_vec()),
+        ("elf", broken(0, b"\x7fELF")),
+        ("signature", broken(64, b"NE")),
+        ("high", broken(64 + 93, &[1])),
+    ] {
+        assert!(needs("odd.exe", &bytes), "{case}");
+    }
+    assert!(needs_window(&wine, &tmp.at("missing.exe")));
+    assert!(needs("a.MSI", &console));
+    assert!(!needs("a.Bat", b""));
+    let native = Installed {
+        engine: Engine::Native,
+        ..wine.clone()
+    };
+    assert!(!needs_window(&native, &tmp.at("odd.exe")));
+
+    let fifo = tmp.at("fifo.exe");
+    let mode = Mode::RUSR | Mode::WUSR;
+    mknodat(CWD, &fifo, FileType::Fifo, mode, 0).unwrap();
+    let (said, heard) = std::sync::mpsc::channel();
+    std::thread::spawn(move || said.send(needs_window(&wine, &fifo)));
+    let answer = heard.recv_timeout(std::time::Duration::from_secs(5));
+    assert_eq!(answer, Ok(true));
 }
 
 #[test]

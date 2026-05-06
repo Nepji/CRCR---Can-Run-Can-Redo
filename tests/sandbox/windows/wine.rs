@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 const KEY: &str = r"HKCU\Software\crcrtest";
 
 /// Copies of Wine's own programs stand for the user's.
-fn program(world: &World, to: &str, bits: u8, name: &str) {
+pub(super) fn program(world: &World, to: &str, bits: u8, name: &str) {
     let arch = if bits == 32 { "i386" } else { "x86_64" };
     let from = format!("/usr/lib64/wine-wow64/wine/{arch}-windows/{name}.exe");
     fs::copy(from, world.at(to)).unwrap();
@@ -24,7 +24,7 @@ fn prefix(world: &World) -> PathBuf {
     all[0].join("wine")
 }
 
-fn marked(world: &World) -> bool {
+pub(super) fn marked(world: &World) -> bool {
     let units = fs::read_dir(world.at("home/Box/.crcr/units"));
     let mut units = units.into_iter().flatten().flatten();
     units.any(|unit| unit.path().join("wine/.crcr-ready").exists())

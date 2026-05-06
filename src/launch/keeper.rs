@@ -282,7 +282,8 @@ fn build(cancel: &Cancel<'_>) -> Result<(Keeper, Program, Result<()>)> {
         let folder: PathBuf = folder.components().collect();
         Some(network::prepare(&encode_path(&folder))?)
     };
-    let (display, no_display) = wayland::connect(dir.as_fd(), &id, parts.needs_display)?;
+    let windowed = parts.needs_display || engines::needs_window(&plan.engine, &request.file);
+    let (display, no_display) = wayland::connect(dir.as_fd(), &id, windowed)?;
     let sound = sound::start(dir.as_fd(), &path);
     let given = Given {
         sound: sound.as_ref().ok().map(|sound| sound.socket.as_path()),

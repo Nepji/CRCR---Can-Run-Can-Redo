@@ -1,17 +1,21 @@
 //! Starts a Windows program with the host's Wine; nothing of Wine runs on the host.
 
-use super::{Installed, Parts, missing};
-use crate::error::{Error, Result};
+use super::{Installed, Parts, missing, refused};
+use crate::error::Result;
 use crate::names::encode_path;
+use rustix::fs::OFlags;
 use std::ffi::OsString;
-use std::os::unix::ffi::OsStrExt;
+use std::fs::OpenOptions;
+use std::io;
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::os::unix::fs::{FileExt, OpenOptionsExt};
 use std::path::Path;
 
 /// In the prefix once it is complete; without it the prefix holds no work of the user.
 pub const READY: &str = ".crcr-ready";
 const DRIVER: &str = "wine/x86_64-unix/winewayland.so";
 
-/// Runs inside the sandbox as `sh -c SCRIPT WINE FILE ARGS`. No user value goes into the text.
+/// Runs inside the sandbox as `sh -c SCRIPT WINE TARGET ARGS`. No user value goes into the text.
 ///
 /// Wine does not repair an interrupted creation, so an unmarked prefix is emptied under a lock.
 /// The registry reaches its files only when the server ends, so the marker waits for that; the
@@ -42,9 +46,15 @@ pub fn parts(engine: &Installed, file: &Path, args: &[OsString], _first: bool) -
 
 fn parts_in(wine: &Path, engine: &Installed, file: &Path, args: &[OsString]) -> Result<Parts> {
     let name = file.file_name().unwrap_or_default().as_bytes();
-    if !name.to_ascii_lowercase().ends_with(b".exe") {
-        return Err(Error::not_built());
-    }
+    let name = name.to_ascii_lowercase();
+    let target = if name.ends_with(b".msi") {
+        vec!["msiexec".into(), "/i".into(), windows_path(file)?]
+    } else if name.ends_with(b".bat") {
+        // Not `cmd /c`: it loses the exit code and cannot start many names.
+        vec!["start".into(), "/exec".into(), windows_path(file)?]
+    } else {
+        vec![file.into()]
+    };
     // Below `/usr` the name stays, so the distribution's own switch keeps working.
     let wine = if engine.folder == Path::new("/usr") {
         wine.to_path_buf()
@@ -57,7 +67,7 @@ fn parts_in(wine: &Path, engine: &Installed, file: &Path, args: &[OsString]) -> 
     let stop = encode_path(&wine.with_file_name("wineserver"));
     let script = script("/prefix", "/tmp");
     let argv = ["/usr/bin/sh", "-c", &script].map(OsString::from);
-    let argv = argv.into_iter().chain([wine.into(), file.into()]);
+    let argv = argv.into_iter().chain([wine.into()]).chain(target);
     let env = [
         ("WINEPREFIX", "/prefix"),
         ("WINEDEBUG", "-all"),
@@ -70,6 +80,50 @@ fn parts_in(wine: &Path, engine: &Installed, file: &Path, args: &[OsString]) -> 
         needs_xwayland: !has_driver(&engine.folder),
         ..Parts::default()
     })
+}
+
+/// `msiexec` and `start` may read `/sandbox/...` as switches.
+fn windows_path(file: &Path) -> Result<OsString> {
+    let path = file.as_os_str().as_bytes();
+    // A `\` would read as a folder; `msiexec` splits at quotes itself and ignores `\"`.
+    if path.contains(&b'\\') || path.contains(&b'"') {
+        let error = refused("engine_wrong", vec![("engine", "wine".into())]);
+        return Err(error.because(r#"\ or " in the path"#));
+    }
+    let path = path.iter().map(|&b| if b == b'/' { b'\\' } else { b });
+    Ok(OsString::from_vec(
+        b"Z:".iter().copied().chain(path).collect(),
+    ))
+}
+
+/// Whether the host file `file` cannot do without a display, ADR 2.6. Never a protection.
+pub fn needs_window(file: &Path) -> bool {
+    let name = file.file_name().unwrap_or_default().as_bytes();
+    let name = name.to_ascii_lowercase();
+    !name.ends_with(b".bat") && (name.ends_with(b".msi") || !console(file).unwrap_or(false))
+}
+
+/// Whether the PE header says console. The file is hostile: two reads of a fixed size.
+fn console(file: &Path) -> io::Result<bool> {
+    // Non-blocking: a FIFO must not hang the start.
+    let flags = OFlags::NONBLOCK | OFlags::NOCTTY;
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(flags.bits() as i32)
+        .open(file)?;
+    if !file.metadata()?.is_file() {
+        return Ok(false);
+    }
+    let mut dos = [0; 64];
+    file.read_exact_at(&mut dos, 0)?;
+    if !dos.starts_with(b"MZ") {
+        return Ok(false);
+    }
+    let at = u32::from_le_bytes([dos[60], dos[61], dos[62], dos[63]]);
+    let mut pe = [0; 94];
+    file.read_exact_at(&mut pe, at.into())?;
+    // Subsystem 3, at the same place in PE32 and PE32+.
+    Ok(pe.starts_with(b"PE\0\0") && pe[92..] == [3, 0])
 }
 
 /// Whether Wine can show windows without X11.
