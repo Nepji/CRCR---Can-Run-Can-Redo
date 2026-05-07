@@ -43,7 +43,7 @@ for top in /usr/lib64 /usr/lib /usr/lib32 /lib64 /lib /lib32; do
 done > /dev/shm/all
 ls -d /usr/share/vulkan/*/* /usr/share/glvnd/*/* /usr/share/egl/*/* >> /dev/shm/all 2>/dev/null
 grep -iE '/([^/]*nvidia|libcuda|libnvcuvid|libnvoptix)[^/]*$' /dev/shm/all | while read -r file; do
-  [ -d "$file" ] || [ ! -s "$file" ] || echo "full: $file"
+  find -L "$file" -type f -size +0 2>/dev/null | sed 's/^/full: /'
 done
 grep -c . /dev/shm/all | grep -qx 0 && echo "nothing listed"
 sed -n 's/^DRIVER=//p' /sys/dev/char/*/device/uevent

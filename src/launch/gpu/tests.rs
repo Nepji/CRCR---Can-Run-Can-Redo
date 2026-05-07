@@ -259,44 +259,43 @@ fn nvidia_files_are_covered() {
         // A host without a merged /usr.
         "lib/x86_64-linux-gnu/libnvidia-a.so",
         "lib32/libnvidia-b.so",
+        // Folders, each covered whole. The next name sorts between a folder and what is in it.
+        "usr/lib64/nvidia/wine/ngx-builtins/nvngx.dll",
+        "usr/lib64/nvidia-old.so",
+        "usr/lib/nvidia/gbm/nvidia-drm_gbm.so",
+        "usr/lib/vendor/current/libGL.so",
         // Never covered.
         "usr/lib64/libGLX_mesa.so.0",
         "usr/lib64/dri/radeonsi_drv_video.so",
         "usr/lib64/libvulkan_radeon.so",
         "usr/lib64/libnvme.so",
         "usr/share/vulkan/icd.d/radeon_icd.json",
-        "usr/lib64/nvidia/libdeep.so",
         "opt/libnvidia-c.so",
     ] {
         file(name);
     }
-    file("usr/lib/x86_64-linux-gnu/nvidia/current/libGLX.real");
-    link(
-        "nvidia/current/libGLX.real",
-        "usr/lib/x86_64-linux-gnu/middle.so",
-    );
+    file("usr/lib/x86_64-linux-gnu/real/libGLX.real");
+    link("real/libGLX.real", "usr/lib/x86_64-linux-gnu/middle.so");
     link("middle.so", "usr/lib/x86_64-linux-gnu/libGLX_nvidia.so.0");
     link("middle.so", "usr/lib/x86_64-linux-gnu/libEGL_nvidia.so.0");
     link("nothing", "usr/lib64/libnvidia-broken.so");
     link("libnvidia-loop.so", "usr/lib64/libnvidia-loop.so");
     link("../../opt/libnvidia-c.so", "usr/lib64/libnvidia-c.so");
+    link("nvidia/wine/ngx-builtins/nvngx.dll", "usr/lib64/libcuda.so");
+    link("nvidia/gbm", "usr/lib/gbm");
+    link("../vendor/current", "usr/lib/x86_64-linux-gnu/nvidia");
+    link("../../opt", "usr/lib64/nvidia-opt");
     // One folder under three names.
     link("lib64", "usr/lib32");
     link("usr/lib64", "lib64");
-    let args = found(&tmp).args;
-    let covered: Vec<&str> = args
-        .chunks(3)
-        .map(|words| {
-            assert_eq!(words[..2], ["--ro-bind", "/dev/null"]);
-            &*words[2]
-        })
-        .collect();
     let expected = [
         "/lib/x86_64-linux-gnu/libnvidia-a.so",
         "/lib32/libnvidia-b.so",
         "/usr/lib/dri/nvidia_drv_video.so",
         "/usr/lib/i386-linux-gnu/libnvidia-tls.so",
-        "/usr/lib/x86_64-linux-gnu/nvidia/current/libGLX.real",
+        "/usr/lib/nvidia/",
+        "/usr/lib/vendor/current/",
+        "/usr/lib/x86_64-linux-gnu/real/libGLX.real",
         "/usr/lib64/LibNVIDIA.so",
         "/usr/lib64/dri/nvidia_drv_video.so",
         "/usr/lib64/gbm/nvidia-drm_gbm.so",
@@ -304,6 +303,8 @@ fn nvidia_files_are_covered() {
         "/usr/lib64/libcuda.so.1",
         "/usr/lib64/libnvcuvid.so.1",
         "/usr/lib64/libnvoptix.so.1",
+        "/usr/lib64/nvidia/",
+        "/usr/lib64/nvidia-old.so",
         "/usr/lib64/vdpau/libvdpau_nvidia.so",
         "/usr/share/egl/egl_external_platform.d/10_nvidia_wayland.json",
         "/usr/share/glvnd/egl_vendor.d/10_nvidia.json",
@@ -311,7 +312,11 @@ fn nvidia_files_are_covered() {
         "/usr/share/vulkan/icd.d/nvidia_icd.json",
         "/usr/share/vulkan/implicit_layer.d/nvidia_layers.json",
     ];
-    assert_eq!(covered, expected);
+    let expected = expected.map(|path| match path.strip_suffix('/') {
+        Some(folder) => format!("--tmpfs {folder} --remount-ro {folder}"),
+        None => format!("--ro-bind /dev/null {path}"),
+    });
+    assert_eq!(found(&tmp).args.join(" "), expected.join(" "));
 }
 
 #[test]

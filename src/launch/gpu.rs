@@ -47,8 +47,13 @@ pub fn find() -> Result<Gpu> {
 fn find_in(base: &Path, usable: impl Fn(&Path, &str) -> bool) -> Result<Gpu> {
     let mut gpu = Gpu::default();
     let mut add = |words: &[&str]| gpu.args.extend(words.iter().map(|word| word.to_string()));
-    for file in covered(base)? {
-        add(&["--ro-bind", "/dev/null", &shown(&file)]);
+    for path in covered(base)? {
+        let place = shown(&path);
+        if base.join(path).is_dir() {
+            add(&["--tmpfs", &place, "--remount-ro", &place]);
+        } else {
+            add(&["--ro-bind", "/dev/null", &place]);
+        }
     }
     // Reading a file of `/proc/bus/pci` wakes the card behind it.
     if base.join("proc/bus").try_exists().unwrap_or(true) {
@@ -154,8 +159,8 @@ fn usable(node: &Path, number: &str) -> bool {
     }) && access(node, Access::READ_OK | Access::WRITE_OK).is_ok()
 }
 
-/// NVIDIA's libraries and driver lists, each at its real place: `bwrap` does not mount on a link.
-fn covered(base: &Path) -> Result<BTreeSet<PathBuf>> {
+/// NVIDIA's libraries, folders and driver lists, each at its real place: `bwrap` does not mount on a link.
+fn covered(base: &Path) -> Result<Vec<PathBuf>> {
     let mut folders = BTreeSet::new();
     let lists = [
         ICD,
@@ -174,7 +179,7 @@ fn covered(base: &Path) -> Result<BTreeSet<PathBuf>> {
             }
         }
     }
-    let mut files = BTreeSet::new();
+    let mut places = BTreeSet::new();
     for folder in folders {
         for name in names(base, &folder)? {
             let other = [&b"libcuda"[..], b"libnvcuvid", b"libnvoptix"];
@@ -183,13 +188,17 @@ fn covered(base: &Path) -> Result<BTreeSet<PathBuf>> {
                 continue;
             }
             // The other places are absent inside.
-            files.extend(real(base, &folder.join(name))?.filter(|file| {
+            places.extend(real(base, &folder.join(name))?.filter(|path| {
                 let shown = ["usr", "lib64", "lib", "lib32"];
-                shown.iter().any(|top| file.starts_with(top)) && base.join(file).is_file()
+                let disk = base.join(path);
+                shown.iter().any(|top| path.starts_with(top)) && (disk.is_file() || disk.is_dir())
             }));
         }
     }
-    Ok(files)
+    let mut places = Vec::from_iter(places);
+    // `bwrap` finds nothing to mount on in a covered folder. The order puts what is in it right after it.
+    places.dedup_by(|path, before| path.starts_with(before));
+    Ok(places)
 }
 
 /// Mesa's drivers by name, so that nothing looks for NVIDIA's.
