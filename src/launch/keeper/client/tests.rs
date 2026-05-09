@@ -1,6 +1,8 @@
 use super::super::chain::tests::channel;
 use super::super::serve::listen;
 use super::*;
+use crate::launch::plan::tests::drive_c::{mark, planned_on_c};
+use crate::policy::forbidden::tests::Tmp;
 use std::fs::{self, File};
 
 fn info(version: &str) -> FromKeeper {
@@ -73,4 +75,24 @@ fn a_socket_without_a_keeper_is_none() {
     drop(listener);
     assert_eq!(find("u"), Ok(false));
     fs::remove_dir_all(&base).unwrap();
+}
+
+#[test]
+fn a_program_on_drive_c_joins_by_its_windows_path() {
+    let tmp = Tmp::new("launch-plan", "c-join");
+    mark(&tmp, 2);
+    let plan = planned_on_c(&tmp, "a/d e", b"C:\\x y\\\xff.exe").unwrap();
+    let parts = Parts {
+        argv: vec![plan.engine_path().into(), "-x".into()],
+        ..Parts::default()
+    };
+    let FromClient::Join {
+        program, argv, cwd, ..
+    } = join(&plan, &parts)
+    else {
+        panic!()
+    };
+    assert_eq!(program, r"C:\x y\%FF.exe");
+    assert_eq!(argv, [r"C:\x y\%FF.exe", "-x"]);
+    assert_eq!(cwd, "/sandbox/a/d e");
 }

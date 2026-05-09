@@ -8,6 +8,8 @@ use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Child, Command, Output, Stdio};
 
+mod drive_c;
+
 const EXE: &str = "/sandbox/a b.exe";
 
 fn engine(folder: impl Into<PathBuf>) -> Installed {

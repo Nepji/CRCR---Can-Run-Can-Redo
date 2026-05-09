@@ -35,7 +35,13 @@ pub struct Parts {
     pub needs_display: bool,
     pub needs_xwayland: bool,
 }
-/// `file` is the inside path; `first` is false for a program that joins.
+/// Whether `file` names a program on the unit's drive C:. A resolved host path begins with `/`.
+pub fn on_c(file: &Path) -> bool {
+    let file = file.as_os_str().as_bytes();
+    file.starts_with(br"C:\") || file.starts_with(br"c:\")
+}
+
+/// `file` is the inside path or one on drive C:; `first` is false for a program that joins.
 pub fn parts(engine: &Installed, file: &Path, args: &[OsString], first: bool) -> Result<Parts> {
     match engine.engine {
         Engine::Wine => wine::parts(engine, file, args, first),
@@ -43,7 +49,7 @@ pub fn parts(engine: &Installed, file: &Path, args: &[OsString], first: bool) ->
         Engine::Native => native::parts(engine, file, args, first),
     }
 }
-/// Whether the host file `file` cannot do without a display.
+/// Whether `file`, on the host or on drive C:, cannot do without a display.
 pub fn needs_window(engine: &Installed, file: &Path) -> bool {
     match engine.engine {
         Engine::Wine => wine::needs_window(file),
@@ -71,8 +77,19 @@ fn choose_in(
     folder: Option<&str>,
     installed: impl FnOnce() -> Result<Vec<Installed>>,
 ) -> Result<Installed> {
+    // Not `file_name`, which would drop the `/` of `C:\a.exe/`.
+    let name = file.as_os_str().as_bytes().to_ascii_lowercase();
+    let exe = name.ends_with(b".exe");
+    let windows = exe || name.ends_with(b".msi") || name.ends_with(b".bat");
+    // Before `typed`: the host opens nothing from such a string.
+    if on_c(file) {
+        if !windows {
+            return Err(wrong(asked.unwrap_or("wine")));
+        }
+        // shortcut: no Proton on drive C:, until 0024 knows the sign of its complete prefix.
+        return choose_windows(false, asked, folder, &installed()?);
+    }
     let file = &typed(file);
-    let wrong = |engine: &str| refused("engine_wrong", vec![("engine", engine.into())]);
     let not_a_file = || refused("not_a_file", vec![("path", encode_path(file))]);
     // Non-blocking: a FIFO must not hang the command.
     let flags = OFlags::NONBLOCK | OFlags::NOCTTY;
@@ -93,10 +110,7 @@ fn choose_in(
     let read = opened.take(4).read_to_end(&mut start);
     read.map_err(|error| io_failed(file, error))?;
 
-    let name = file.file_name().unwrap_or_default().as_bytes();
-    let name = name.to_ascii_lowercase();
-    let exe = name.ends_with(b".exe");
-    if !exe && !name.ends_with(b".msi") && !name.ends_with(b".bat") {
+    if !windows {
         let linux = start == b"\x7fELF" || start.starts_with(b"#!");
         if !linux || asked.is_some() {
             return Err(wrong(asked.unwrap_or("native")));
@@ -109,17 +123,24 @@ fn choose_in(
             folder: PathBuf::new(),
         });
     }
-    let all = installed()?;
+    choose_windows(exe, asked, folder, &installed()?)
+}
+
+/// `proton`: whether Proton can start the file.
+fn choose_windows(
+    proton: bool,
+    asked: Option<&str>,
+    folder: Option<&str>,
+    all: &[Installed],
+) -> Result<Installed> {
     let chosen = match (asked, folder) {
-        (Some(name), _) => pick(name, "--engine", &all)?,
-        (None, Some(name)) => pick(name, "tags.toml", &all)?,
+        (Some(name), _) => pick(name, "--engine", all)?,
+        (None, Some(name)) => pick(name, "tags.toml", all)?,
         (None, None) if all.is_empty() => return Err(missing("Wine or Proton", "default")),
-        (None, None) => {
-            pick("wine", "default", &all).or_else(|_| pick("proton", "default", &all))?
-        }
+        (None, None) => pick("wine", "default", all).or_else(|_| pick("proton", "default", all))?,
     };
     match &chosen.engine {
-        Engine::Proton(name) if !exe => Err(wrong(&format!("proton:{name}"))),
+        Engine::Proton(name) if !proton => Err(wrong(&format!("proton:{name}"))),
         _ => Ok(chosen),
     }
 }
@@ -144,6 +165,10 @@ fn pick(name: &str, source: &str, all: &[Installed]) -> Result<Installed> {
             Err(refused("engine_choice", vec![("names", names)]))
         }
     }
+}
+
+fn wrong(engine: &str) -> Error {
+    refused("engine_wrong", vec![("engine", engine.into())])
 }
 
 fn missing(engine: &str, source: &str) -> Error {

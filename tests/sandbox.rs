@@ -18,6 +18,7 @@ mod sandbox {
         mod grant;
     }
     mod windows {
+        mod drive_c;
         mod files;
         mod replace;
         mod wine;

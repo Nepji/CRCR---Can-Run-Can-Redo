@@ -1,10 +1,13 @@
 use super::*;
+use crate::cli::tag::tests::{Arg, Cli};
 use crate::launch::protocol::Note;
 use crate::texts::Lang;
 use rustix::net::{AddressFamily, SocketFlags, SocketType, socketpair};
 use std::fs::File;
 use std::io::Write;
 use std::os::unix::net::UnixStream;
+use std::path::Path;
+use std::process::Command;
 
 fn exited(code: Option<i32>, signal: Option<i32>, hints: Vec<Note>) -> FromKeeper {
     FromKeeper::Exited {
@@ -160,4 +163,78 @@ fn a_signal_does_not_hide_an_answer_that_came_before() {
 fn a_joiner_with_the_lock_is_not_stopped() {
     let ended = followed(&[], &[SIGTSTP, SIGINT], true, true).0;
     assert!(matches!(ended, Ok(Ended::Cancelled(SIGINT))));
+}
+
+/// Exit 125 with this code, in `folder` of the made-up home.
+#[track_caller]
+fn refused_in(cli: &Cli, folder: &str, args: &[Arg], code: &str) {
+    let mut command = cli.command(&[&"run", &"--json"]);
+    let done = command.args(args).current_dir(cli.tmp.at(folder)).output();
+    let done = done.unwrap();
+    let text = String::from_utf8(done.stdout).unwrap();
+    let last: serde_json::Value = serde_json::from_str(text.lines().last().unwrap()).unwrap();
+    assert_eq!(
+        (last["code"].as_str(), &last["exit"]),
+        (Some(code), &json!(125)),
+        "{last}"
+    );
+}
+
+#[test]
+fn drive_c_is_that_of_the_current_folder() {
+    let cli = Cli::new("run-drive-c");
+    let root = cli.sandbox("Box", &[]);
+    let app = r"C:\x.exe";
+    // Planted: a Linux file of that name never counts, also after `--`.
+    for folder in ["home", "home/Box"] {
+        cli.tmp.file(Path::new(folder).join(app), "MZ");
+    }
+    let before = cli.seen();
+    for folder in ["home", "home/Box/.crcr"] {
+        for args in [&[&app as Arg][..], &[&"--plan", &app], &[&"--", &app]] {
+            refused_in(&cli, folder, args, "drive_c_where");
+        }
+        refused_in(&cli, folder, &[&r"c:\x"], "drive_c_where");
+    }
+    refused_in(&cli, "home", &[&r"./C:\x.exe"], "not_in_sandbox");
+    refused_in(&cli, "home", &[&"C:/x.exe"], "not_found");
+
+    // In a sandbox its rules apply; whether this host has an engine must not matter.
+    let none: Arg = &"proton:none";
+    for args in [
+        &[&"--engine", none, &app][..],
+        &[&"--plan", &"--engine", none, &app],
+    ] {
+        refused_in(&cli, "home/Box", args, "engine_missing");
+    }
+    refused_in(&cli, "home/Box", &[&r"C:\x.lnk"], "engine_wrong");
+    assert!(before == cli.seen(), "something was changed");
+    assert!(!root.join(".crcr/units").exists());
+}
+
+#[test]
+fn a_deleted_current_folder_is_an_error() {
+    let cli = Cli::new("run-deleted");
+    let root = cli.sandbox("Box", &["gone"]);
+    for more in [&[][..], &[&"--plan" as Arg]] {
+        let mut args: Vec<Arg> = vec![&"run", &"--json"];
+        args.extend(more);
+        args.push(&r"C:\x.exe");
+        let own = cli.command(&args);
+        let folder = root.join("gone");
+        std::fs::create_dir_all(&folder).unwrap();
+        let mut command = Command::new("/bin/sh");
+        command.env_clear().current_dir(&folder);
+        command.envs(
+            own.get_envs()
+                .filter_map(|(name, value)| Some((name, value?))),
+        );
+        command.args(["-c", r#"rmdir "$PWD"; exec "$0" "$@""#]);
+        let done = command.arg(own.get_program()).args(own.get_args()).output();
+        let done = done.unwrap();
+        let text = String::from_utf8(done.stdout).unwrap();
+        assert!(!folder.exists());
+        assert!(text.contains(r#""code":"not_found""#), "{text}");
+        assert_eq!(done.status.code(), Some(125));
+    }
 }

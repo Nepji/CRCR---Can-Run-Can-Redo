@@ -28,7 +28,7 @@ impl Plan {
         let full =
             |folder: &Path| -> PathBuf { self.root.path.join(folder).components().collect() };
         let viewer = self.request.viewer;
-        let mut lines = vec![("label_file", path(&self.request.file))];
+        let mut lines = vec![("label_file", path(self.request.program()))];
         if !viewer {
             lines.push(("label_sandbox", path(&self.root.path)));
             lines.push(("label_folder", path(&full(&self.unit.folder))));
@@ -90,7 +90,7 @@ impl Plan {
             json!({ "code": warning.code, "args": Value::Object(args.collect()) })
         };
         json!({
-            "file": encode_path(&self.request.file),
+            "file": encode_path(self.request.program()),
             "root": sandbox(&self.root.path),
             "unit": sandbox(&self.unit.folder),
             "engine": engine_name(&self.engine.engine),

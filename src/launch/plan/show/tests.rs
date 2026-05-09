@@ -1,4 +1,5 @@
 use super::*;
+use crate::launch::plan::tests::drive_c::{mark, planned_on_c};
 use crate::launch::plan::tests::{NO, engine, games, grant, planned, viewed};
 use crate::policy::forbidden::tests::Tmp;
 use serde_json::json;
@@ -94,4 +95,18 @@ fn hostile_names_are_made_safe() {
         "Mode: disposable: changes vanish when it closes",
     ];
     assert_eq!(text[1..], rest);
+}
+
+#[test]
+fn a_program_on_drive_c_keeps_its_path() {
+    let tmp = Tmp::new("launch-show", "drive-c");
+    mark(&tmp, 2);
+    let plan = planned_on_c(&tmp, "a", b"C:\\100%\\\x1b\xff.exe").unwrap();
+    assert_eq!(plan.text(Lang::En)[0], r"File: C:\100%\\x1b\xff.exe");
+    let json = plan.json();
+    assert_eq!(json["file"], r"C:\100%25\%1B%FF.exe");
+    assert_eq!(
+        (&json["unit"], &json["engine"]),
+        (&json!("a"), &json!("wine"))
+    );
 }

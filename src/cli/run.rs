@@ -27,6 +27,19 @@ const JOINER: Duration = Duration::from_secs(15);
 
 /// `show`: `--plan`.
 pub fn run(mut request: Request, show: bool, out: &mut Out) -> Result<u8> {
+    if !engines::on_c(&request.file) {
+        return launch(request, show, out);
+    }
+    // The only place that decides it; from here on `file` is harmless to resolve.
+    let program = std::mem::replace(&mut request.file, ".".into());
+    request.on_c = Some(program.into());
+    launch(request, show, out).map_err(|error| match error.code {
+        "not_in_sandbox" => Error::new(Kind::Refused, "drive_c_where", vec![]),
+        _ => error,
+    })
+}
+
+fn launch(mut request: Request, show: bool, out: &mut Out) -> Result<u8> {
     if show {
         plan::make(request)?.show(out);
         return Ok(0);
@@ -36,7 +49,7 @@ pub fn run(mut request: Request, show: bool, out: &mut Out) -> Result<u8> {
     let (root, runtime, lock) = locked(find_root(&request.file)?)?;
     let plan = plan::make_in(request, root, &grants::load()?)?;
     let request = &plan.request;
-    let parts = |first| engines::parts(&plan.engine, &plan.inside(), &request.args, first);
+    let parts = |first| engines::parts(&plan.engine, &plan.engine_path(), &request.args, first);
     parts(true)?;
     if request.once || request.viewer {
         return Err(Error::not_built());

@@ -145,6 +145,7 @@ fn dispatch(command: Command, lang: texts::Lang, out: &mut Out) -> Result<u8> {
         } => {
             let request = launch::plan::Request {
                 file,
+                on_c: None,
                 args,
                 engine,
                 once,

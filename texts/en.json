@@ -1,5 +1,6 @@
 {
   "not_in_sandbox": "This file is not in a sandbox. Move it into one, or make one with: crcr init FOLDER",
+  "drive_c_where": "Drive C: belongs to a folder in a sandbox. Go into the folder whose programs you want (cd FOLDER) and start again.",
   "not_built": "This part of crcr is not built yet.",
   "no_system": "This system blocks isolation; nothing will be started. {reason} Run: crcr doctor",
   "build_failed": "The sandbox could not be built: {part}. Everything that was started is stopped.",
@@ -40,6 +41,7 @@
   "engine_missing": "{engine} was not found. It was chosen by: {source}.",
   "engine_choice": "Several Proton versions were found: {names}. Choose one: crcr engine '{folder}' proton:NAME",
   "engine_wrong": "{engine} cannot start this kind of file.",
+  "no_drive_c": "Drive C: of '{folder}' does not exist yet for {engine}. Start the program's installer there first.",
   "not_executable": "'{file}' is not marked as a program. If you want to start it: chmod +x '{file}'",
   "once_missing": "The installed bubblewrap cannot make a throwaway layer. Nothing was started.",
   "use_run": "'{file}' is a program. Put it into a sandbox and use: crcr run",
@@ -186,7 +188,7 @@
   "help_untag": "Usage: crcr untag FOLDER [NAME...]\n\nRemoves the named tags, or all of them. allow-path as NAME removes the access outside. The folder keeps its Windows prefix and home.",
   "help_allow": "Usage: crcr allow FOLDER PATH [--rw]\n\nPrograms in FOLDER can read PATH, a file or folder outside the sandbox. With --rw they can also change it. One path per folder; folders below do not get it.",
   "help_engine": "Usage: crcr engine FOLDER ENGINE\n       crcr engine --list\n\nENGINE is wine, proton or proton:NAME. It starts the Windows programs of FOLDER. --list shows what is installed.",
-  "help_run": "Usage: crcr run [--engine ENGINE] [--once] [--plan] FILE [-- ARG...]\n\nStarts FILE, which lies in a sandbox.\n  --engine  use wine, proton or proton:NAME this time\n  --once    disposable run: all changes vanish when it closes\n  --plan    start nothing, show what would happen\n\nThe sandbox does not stop: flaws in the kernel, graphics driver, display server, sound servers or bubblewrap; reading and replacing the clipboard; drawing over the desktop, a false password prompt included; sending out everything the program can read, unless no-net is set; damage to shared folders of the same sandbox; filling memory or disk; contacting public addresses; learning the real path of the sandbox and your user name.",
+  "help_run": "Usage: crcr run [--engine ENGINE] [--once] [--plan] FILE [-- ARG...]\n\nStarts FILE, which lies in a sandbox.\n  --engine  use wine, proton or proton:NAME this time\n  --once    disposable run: all changes vanish when it closes\n  --plan    start nothing, show what would happen\n\nFILE can also be a program installed on drive C: of the current folder, in single quotes: 'C:\\Program Files\\App\\app.exe'\nTo list such programs: crcr run 'C:\\windows\\system32\\cmd.exe' -- /c dir /s /b 'C:\\Program Files\\*.exe'\n\nThe sandbox does not stop: flaws in the kernel, graphics driver, display server, sound servers or bubblewrap; reading and replacing the clipboard; drawing over the desktop, a false password prompt included; sending out everything the program can read, unless no-net is set; damage to shared folders of the same sandbox; filling memory or disk; contacting public addresses; learning the real path of the sandbox and your user name.",
   "help_open": "Usage: crcr open [--plan] FILE\n\nShows FILE from anywhere in a throwaway sandbox without internet and sound. It works on a copy.",
   "help_take_out": "Usage: crcr take-out FILE... --to FOLDER\n       crcr take-out --home SANDBOX-FOLDER FILE... --to FOLDER\n       crcr take-out --proton-home SANDBOX-FOLDER FILE... --to FOLDER\n\nCopies files out of a sandbox. Nothing is overwritten. The files are still untrusted. With --home or --proton-home, FILE lies in the hidden home of that folder.",
   "help_status": "Usage: crcr status [FOLDER]\n\nShows sandboxes, their folders, limits, access, engine and running programs.",

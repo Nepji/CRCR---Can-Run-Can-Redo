@@ -52,12 +52,13 @@ const LIMITS: Limits = Limits {
 const RESERVE: u64 = 100;
 const SOCKET: &str = "keeper.sock";
 
-/// `file` and `args` in `%XX` form.
+/// `file`, `on_c` and `args` in `%XX` form.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Handover {
     version: String,
     file: String,
+    on_c: Option<String>,
     args: Vec<String>,
     engine: Option<String>,
     once: bool,
@@ -89,20 +90,23 @@ fn hand_over(
     sys::spawn(&mut keeper, &[]).map_err(failed)?;
     // Holds the other end of the channel: the keeper must be the only one.
     drop(keeper);
-    let message = Handover {
+    let mut files = files.to_vec();
+    files.insert(3, lock.file.as_fd());
+    send(ours.as_fd(), &message(request), &files)?;
+    Ok(ours)
+}
+
+fn message(request: &Request) -> Handover {
+    let text = |text: &OsString| encode(text.as_bytes());
+    Handover {
         version: VERSION.trim().into(),
         file: encode_path(&request.file),
-        args: (request.args.iter())
-            .map(|arg| encode(arg.as_bytes()))
-            .collect(),
+        on_c: request.on_c.as_ref().map(text),
+        args: request.args.iter().map(text).collect(),
         engine: request.engine.clone(),
         once: request.once,
         viewer: request.viewer,
-    };
-    let mut files = files.to_vec();
-    files.insert(3, lock.file.as_fd());
-    send(ours.as_fd(), &message, &files)?;
-    Ok(ours)
+    }
 }
 
 /// The path of the running binary, only if it still is this file.
@@ -227,6 +231,7 @@ fn handover(cancel: &Cancel<'_>) -> Result<(Request, Vec<OwnedFd>, Lock)> {
     let text = |text: &String| decode(text).map(OsString::from_vec).ok_or_else(failed);
     let request = Request {
         file: text(&message.file)?.into(),
+        on_c: message.on_c.as_ref().map(text).transpose()?,
         args: message.args.iter().map(text).collect::<Result<_>>()?,
         engine: message.engine,
         once: message.once,
@@ -265,7 +270,7 @@ fn build(cancel: &Cancel<'_>) -> Result<(Keeper, Program, Result<()>)> {
     if request.once || request.viewer {
         return Err(Error::not_built());
     }
-    let parts = engines::parts(&plan.engine, &plan.inside(), &request.args, true)?;
+    let parts = engines::parts(&plan.engine, &plan.engine_path(), &request.args, true)?;
 
     let id = plan.unit.id.clone();
     let dir = lock::make(runtime.as_fd(), &id)?;
@@ -282,7 +287,7 @@ fn build(cancel: &Cancel<'_>) -> Result<(Keeper, Program, Result<()>)> {
         let folder: PathBuf = folder.components().collect();
         Some(network::prepare(&encode_path(&folder))?)
     };
-    let windowed = parts.needs_display || engines::needs_window(&plan.engine, &request.file);
+    let windowed = parts.needs_display || engines::needs_window(&plan.engine, request.program());
     let (display, no_display) = wayland::connect(dir.as_fd(), &id, windowed)?;
     let sound = sound::start(dir.as_fd(), &path);
     let given = Given {

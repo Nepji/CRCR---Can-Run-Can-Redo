@@ -2,6 +2,7 @@
 
 use crate::cli::stop::units;
 use crate::cli::tag::edit::decoded;
+use crate::engines::on_c;
 use crate::error::Result;
 use crate::launch::keeper::{busy, client};
 use crate::names::encode_path;
@@ -31,9 +32,12 @@ fn ask(runtime: BorrowedFd<'_>, root: &Path) -> Result<Answers> {
     Ok(answers)
 }
 
-/// The keeper names a program by its whole path; a user knows the file.
+/// The keeper names a program by its whole path; a user knows the file, or the path on drive C:.
 fn name(program: &str) -> String {
     let path = decoded(program);
+    if on_c(&path) {
+        return program.into();
+    }
     path.file_name()
         .map_or_else(|| program.into(), |name| encode_path(Path::new(name)))
 }

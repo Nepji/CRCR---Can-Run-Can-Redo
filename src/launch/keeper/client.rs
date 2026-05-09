@@ -85,13 +85,12 @@ pub fn join(plan: &Plan, parts: &Parts) -> FromClient {
         .map(|active| limit_name(active.limit).into())
         .collect();
     limits.sort();
-    let inside = plan.inside();
     FromClient::Join {
-        program: encode_path(&plan.request.file),
+        program: encode_path(plan.request.program()),
         argv: (parts.argv.iter())
             .map(|arg| encode(arg.as_bytes()))
             .collect(),
-        cwd: encode_path(inside.parent().unwrap_or(&inside)),
+        cwd: encode_path(&plan.cwd()),
         engine: engine_name(&plan.engine.engine),
         limits,
         access: plan.access(),

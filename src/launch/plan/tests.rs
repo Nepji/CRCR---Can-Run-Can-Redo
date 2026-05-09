@@ -9,6 +9,8 @@ use std::os::fd::AsFd;
 use std::os::unix::ffi::OsStrExt;
 use std::time::SystemTime;
 
+pub(in crate::launch) mod drive_c;
+
 pub(in crate::launch) const NO: &[&str] = &[];
 
 pub(in crate::launch) fn seen(folder: &Path) -> Identity {
@@ -69,6 +71,7 @@ pub(in crate::launch) fn grant(root: &Root, number: usize, target: &Path, mode: 
 pub(in crate::launch) fn request(file: &Path) -> Request {
     Request {
         file: file.into(),
+        on_c: None,
         args: vec![],
         engine: None,
         once: false,

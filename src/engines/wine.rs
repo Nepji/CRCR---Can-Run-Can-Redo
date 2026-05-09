@@ -1,6 +1,6 @@
 //! Starts a Windows program with the host's Wine; nothing of Wine runs on the host.
 
-use super::{Installed, Parts, missing, refused};
+use super::{Installed, Parts, missing, on_c, refused};
 use crate::error::Result;
 use crate::names::encode_path;
 use rustix::fs::OFlags;
@@ -45,8 +45,7 @@ pub fn parts(engine: &Installed, file: &Path, args: &[OsString], _first: bool) -
 }
 
 fn parts_in(wine: &Path, engine: &Installed, file: &Path, args: &[OsString]) -> Result<Parts> {
-    let name = file.file_name().unwrap_or_default().as_bytes();
-    let name = name.to_ascii_lowercase();
+    let name = file.as_os_str().as_bytes().to_ascii_lowercase();
     let target = if name.ends_with(b".msi") {
         vec!["msiexec".into(), "/i".into(), windows_path(file)?]
     } else if name.ends_with(b".bat") {
@@ -84,6 +83,9 @@ fn parts_in(wine: &Path, engine: &Installed, file: &Path, args: &[OsString]) -> 
 
 /// `msiexec` and `start` may read `/sandbox/...` as switches.
 fn windows_path(file: &Path) -> Result<OsString> {
+    if on_c(file) {
+        return Ok(file.into());
+    }
     let path = file.as_os_str().as_bytes();
     // A `\` would read as a folder; `msiexec` splits at quotes itself and ignores `\"`.
     if path.contains(&b'\\') || path.contains(&b'"') {
@@ -96,11 +98,12 @@ fn windows_path(file: &Path) -> Result<OsString> {
     ))
 }
 
-/// Whether the host file `file` cannot do without a display, ADR 2.6. Never a protection.
+/// Whether `file` cannot do without a display, ADR 2.6. Never a protection.
+/// On drive C: the name alone decides: the host opens nothing from it.
 pub fn needs_window(file: &Path) -> bool {
-    let name = file.file_name().unwrap_or_default().as_bytes();
-    let name = name.to_ascii_lowercase();
-    !name.ends_with(b".bat") && (name.ends_with(b".msi") || !console(file).unwrap_or(false))
+    let name = file.as_os_str().as_bytes().to_ascii_lowercase();
+    !name.ends_with(b".bat")
+        && (name.ends_with(b".msi") || on_c(file) || !console(file).unwrap_or(false))
 }
 
 /// Whether the PE header says console. The file is hostile: two reads of a fixed size.

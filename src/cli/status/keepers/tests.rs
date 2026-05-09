@@ -5,6 +5,9 @@ use crate::texts::{self, Lang};
 #[test]
 fn a_name_is_the_file_and_stays_harmless() {
     assert_eq!(name("/home/ann/Box/sub/a.exe"), "a.exe");
+    for program in [r"C:\Program Files/App/app.exe", r"C:\x%0A/a.exe"] {
+        assert_eq!(name(program), program);
+    }
     let hostile = name("/b/x%0A%1B[2J\u{202e}%FF%25");
     assert_eq!(hostile, "x%0A%1B[2J\u{202e}%FF%25");
     let programs = list(vec![("u".into(), Ok(vec![hostile]))]).unwrap();

@@ -42,6 +42,7 @@ fn built(world: &World, file: &Path) -> (PathBuf, OwnedFd, Bwrap) {
 fn built_with(world: &World, file: &Path, given: &Given) -> (PathBuf, OwnedFd, Bwrap) {
     let request = Request {
         file: file.canonicalize().unwrap(),
+        on_c: None,
         args: vec![],
         engine: None,
         once: false,
@@ -112,6 +113,7 @@ fn a_handover_has_four_or_five_descriptors() {
         let message = Handover {
             version: VERSION.trim().into(),
             file: "/nowhere".into(),
+            on_c: None,
             args: vec![],
             engine: None,
             once: false,

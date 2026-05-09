@@ -1,4 +1,7 @@
+use super::chain::tests::channel;
 use super::*;
+use crate::launch::plan::tests::drive_c::{mark, planned_on_c};
+use crate::policy::forbidden::tests::Tmp;
 use std::fs::{self, Permissions};
 use std::os::unix::fs::PermissionsExt;
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -86,6 +89,7 @@ impl World {
         let lock = lock::lock(runtime.as_fd()).unwrap();
         let request = Request {
             file: file.into(),
+            on_c: None,
             args: vec![],
             engine: None,
             once: false,
@@ -283,6 +287,28 @@ fn every_kind_of_unit_is_built_and_ends() {
         println!("{file:?}: after {:?}", begin.elapsed());
         world.clean();
     }
+}
+
+#[test]
+fn a_handover_keeps_the_path_on_drive_c_and_an_absolute_folder() {
+    let tmp = Tmp::new("launch-plan", "c-handover");
+    mark(&tmp, 2);
+    let on_c = b"C:\\x y\\100%\xff.exe";
+    let plan = planned_on_c(&tmp, "a", on_c).unwrap();
+    let (ours, theirs) = channel();
+    let null = File::open("/dev/null").unwrap();
+    let message = message(&plan.request);
+    assert!(message.file.starts_with('/'), "{message:?}");
+    send(ours.as_fd(), &message, &[null.as_fd(); 4]).unwrap();
+    let (_open, signals) = channel();
+    let cancel = Cancel {
+        client: theirs.as_fd(),
+        signals: signals.as_fd(),
+    };
+    let (request, files, _) = handover(&cancel).unwrap();
+    assert_eq!(request.file, tmp.at("Games/a"));
+    assert_eq!(request.on_c.unwrap().as_bytes(), on_c);
+    assert_eq!(files.len(), 3);
 }
 
 mod real;

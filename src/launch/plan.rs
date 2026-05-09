@@ -3,7 +3,7 @@
 use super::args::open;
 use super::protocol::Access;
 use super::view;
-use crate::engines::{self, Engine, Installed};
+use crate::engines::{self, Engine, Installed, wine};
 use crate::error::{Error, Kind, Result, Warning};
 use crate::names::{decode, encode, encode_path};
 use crate::policy::forbidden::{self, Purpose, io_failed, typed, unresolved};
@@ -12,6 +12,7 @@ use crate::store::grants::{self, Grant, Mode};
 use crate::store::known;
 use crate::store::tags::{Limit, Tags};
 use rustix::fs::{CWD, OFlags};
+use rustix::io::Errno;
 use std::ffi::OsString;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
@@ -19,13 +20,24 @@ mod show;
 
 #[derive(Debug, Clone)]
 pub struct Request {
+    /// The program; with `on_c` the folder whose unit is meant.
     pub file: PathBuf,
+    /// A program on the unit's drive C:, as typed. Nothing on the host resolves it.
+    pub on_c: Option<OsString>,
     pub args: Vec<OsString>,
     pub engine: Option<String>,
     pub once: bool,
     /// `crcr open`: no network, no sound, throwaway home.
     pub viewer: bool,
 }
+
+impl Request {
+    /// What the user wants to start.
+    pub fn program(&self) -> &Path {
+        self.on_c.as_ref().map_or(&self.file, Path::new)
+    }
+}
+
 #[derive(Debug)]
 pub struct Plan {
     pub request: Request,
@@ -49,10 +61,24 @@ impl Plan {
         })
     }
 
-    /// The file as the program sees it.
+    /// `request.file` as the program sees it.
     pub fn inside(&self) -> PathBuf {
         let file = &self.request.file;
         Path::new("/sandbox").join(file.strip_prefix(&self.root.path).unwrap_or(file))
+    }
+
+    /// The program as its engine gets it.
+    pub fn engine_path(&self) -> PathBuf {
+        let on_c = self.request.on_c.as_ref().map(PathBuf::from);
+        on_c.unwrap_or_else(|| self.inside())
+    }
+
+    /// The working folder: that of the file, or the folder whose drive C: is meant.
+    pub fn cwd(&self) -> PathBuf {
+        let inside = self.inside();
+        let parent = inside.parent().filter(|_| self.request.on_c.is_none());
+        // Without the `/` at the end that the root has.
+        parent.unwrap_or(&inside).components().collect()
     }
 }
 
@@ -111,15 +137,18 @@ fn decide(
         }
     }
     let (asked, set) = (request.engine.as_deref(), unit.engine_windows.as_deref());
-    let engine = choose(&request.file, asked, set).map_err(|mut error| {
+    let folder: PathBuf = root.path.join(&unit.folder).components().collect();
+    let engine = choose(request.program(), asked, set).map_err(|mut error| {
         if error.code == "engine_choice" {
-            let folder: PathBuf = root.path.join(&unit.folder).components().collect();
             error.args.push(("folder", encode_path(&folder)));
         }
         error
     })?;
     if engine.engine == Engine::Wine && reserved(&engine.folder) {
         return Err(engine_missing(&engine.engine, &request, &unit));
+    }
+    if request.on_c.is_some() {
+        installed_there(&root, &unit, &folder, &engine.engine)?;
     }
     view::walk(&root.tags, &flagged, &unit.folder, request.once).map_err(|mut error| {
         error.args.push(("root", encode_path(&root.path)));
@@ -134,6 +163,22 @@ fn decide(
         engine,
         warnings,
     })
+}
+
+/// Without a complete prefix nothing is on drive C: yet. A hint, no protection: programs can write it.
+fn installed_there(root: &Root, unit: &Unit, folder: &Path, engine: &Engine) -> Result<()> {
+    let marker = format!(".crcr/units/{}/wine/{}", unit.id, wine::READY);
+    match open(&root.dir, Path::new(&marker), OFlags::PATH) {
+        Ok(_) => Ok(()),
+        Err(Errno::NOENT) => {
+            let args = vec![
+                ("folder", encode_path(folder)),
+                ("engine", engine_name(engine)),
+            ];
+            Err(Error::new(Kind::Refused, "no_drive_c", args))
+        }
+        Err(error) => Err(io_failed(&root.path.join(marker), error)),
+    }
 }
 
 /// `data`: the user's data folder; the viewer's copies lie in `crcr/open/<id>/file`.
