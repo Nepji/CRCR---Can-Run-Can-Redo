@@ -2,7 +2,7 @@
 use super::{LONGEST, until};
 use serde_json::Value;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, ExitStatus};
 
 /// A started command. It is killed if the test ends before it.
@@ -24,7 +24,7 @@ impl Launch {
     }
 
     pub fn out(&self) -> String {
-        fs::read_to_string(&self.out).unwrap()
+        text(&self.out)
     }
 
     pub fn ended(&mut self) -> bool {
@@ -38,8 +38,7 @@ impl Launch {
             // First the end: what was there before it is seen below.
             let ended = self.ended();
             let there = there();
-            let text = || fs::read_to_string(&self.err).unwrap();
-            assert!(there || !ended, "ended before {what}: {}", text());
+            assert!(there || !ended, "ended before {what}: {}", text(&self.err));
             there
         });
     }
@@ -58,7 +57,7 @@ impl Launch {
         Run {
             status: self.child.wait().unwrap(),
             out: self.out(),
-            err: fs::read_to_string(&self.err).unwrap(),
+            err: text(&self.err),
         }
     }
 }
@@ -99,4 +98,9 @@ impl Run {
         assert_eq!(refused["exit"], exit, "{refused}");
         refused
     }
+}
+
+/// Windows programs may print in the code page of their console.
+fn text(path: &Path) -> String {
+    String::from_utf8_lossy(&fs::read(path).unwrap()).into_owned()
 }

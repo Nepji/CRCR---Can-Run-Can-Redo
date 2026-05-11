@@ -20,6 +20,7 @@ mod sandbox {
     mod windows {
         mod drive_c;
         mod files;
+        mod proton;
         mod replace;
         mod wine;
     }

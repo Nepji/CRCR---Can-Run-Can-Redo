@@ -270,7 +270,8 @@ fn build(cancel: &Cancel<'_>) -> Result<(Keeper, Program, Result<()>)> {
     if request.once || request.viewer {
         return Err(Error::not_built());
     }
-    let parts = engines::parts(&plan.engine, &plan.engine_path(), &request.args, true)?;
+    let (file, program) = (plan.engine_path(), request.program());
+    let parts = engines::parts(&plan.engine, &file, program, &request.args, true)?;
 
     let id = plan.unit.id.clone();
     let dir = lock::make(runtime.as_fd(), &id)?;

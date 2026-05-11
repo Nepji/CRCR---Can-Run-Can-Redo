@@ -42,10 +42,17 @@ pub fn on_c(file: &Path) -> bool {
 }
 
 /// `file` is the inside path or one on drive C:; `first` is false for a program that joins.
-pub fn parts(engine: &Installed, file: &Path, args: &[OsString], first: bool) -> Result<Parts> {
+/// `program` is the same file on the host, or again the one on drive C:.
+pub fn parts(
+    engine: &Installed,
+    file: &Path,
+    program: &Path,
+    args: &[OsString],
+    first: bool,
+) -> Result<Parts> {
     match engine.engine {
         Engine::Wine => wine::parts(engine, file, args, first),
-        Engine::Proton(_) => proton::parts(engine, file, args, first),
+        Engine::Proton(_) => proton::parts(file, program, args),
         Engine::Native => native::parts(engine, file, args, first),
     }
 }
@@ -86,8 +93,7 @@ fn choose_in(
         if !windows {
             return Err(wrong(asked.unwrap_or("wine")));
         }
-        // shortcut: no Proton on drive C:, until 0024 knows the sign of its complete prefix.
-        return choose_windows(false, asked, folder, &installed()?);
+        return choose_windows(exe, asked, folder, &installed()?);
     }
     let file = &typed(file);
     let not_a_file = || refused("not_a_file", vec![("path", encode_path(file))]);

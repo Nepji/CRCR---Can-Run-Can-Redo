@@ -22,6 +22,15 @@ const DRIVER: &str = "wine/x86_64-unix/winewayland.so";
 /// program then also gets a server that knows its display.
 /// `true`, not `:`, and `command exec`: a failed redirection must not end `sh` before `fail`.
 fn script(prefix: &str, tmp: &str) -> String {
+    let make = format!(
+        r#"env -u DISPLAY -u WAYLAND_DISPLAY "$0" wineboot -i 9>&- >/dev/null 2>&1 </dev/null &&
+  "${{0%/*}}/wineserver" -w 9>&- && [ -s '{prefix}/system.reg' ]"#
+    );
+    marking(prefix, tmp, &make)
+}
+
+/// The script around `make`, which creates the prefix, waits for its server and checks the result.
+pub(super) fn marking(prefix: &str, tmp: &str, make: &str) -> String {
     let ready = format!("'{prefix}/{READY}'");
     format!(
         r#"[ -e {ready} ] && exec "$0" "$@"
@@ -30,8 +39,7 @@ command exec 9>'{tmp}/.crcr-prefix' && flock 9 || fail
 if [ ! -e {ready} ]; then
   trap 'exit 130' INT
   find '{prefix}' -xdev -mindepth 1 -delete &&
-  env -u DISPLAY -u WAYLAND_DISPLAY "$0" wineboot -i 9>&- >/dev/null 2>&1 </dev/null &&
-  "${{0%/*}}/wineserver" -w 9>&- && [ -s '{prefix}/system.reg' ] &&
+  {make} &&
   true >{ready} || fail
 fi
 exec 9>&-
@@ -107,7 +115,7 @@ pub fn needs_window(file: &Path) -> bool {
 }
 
 /// Whether the PE header says console. The file is hostile: two reads of a fixed size.
-fn console(file: &Path) -> io::Result<bool> {
+pub(super) fn console(file: &Path) -> io::Result<bool> {
     // Non-blocking: a FIFO must not hang the start.
     let flags = OFlags::NONBLOCK | OFlags::NOCTTY;
     let file = OpenOptions::new()
@@ -141,4 +149,4 @@ fn has_driver(folder: &Path) -> bool {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

@@ -7,6 +7,10 @@ const ENTRIES: &[(&str, &[&str])] = &[(".", &["no-net"]), ("a", &["no-share"])];
 
 /// The program `on_c` for `Games/<folder>`, which `run` gives as a relative path.
 pub(in crate::launch) fn planned_on_c(tmp: &Tmp, folder: &str, on_c: &[u8]) -> Result<Plan> {
+    planned_with(Engine::Wine, tmp, folder, on_c)
+}
+
+fn planned_with(used: Engine, tmp: &Tmp, folder: &str, on_c: &[u8]) -> Result<Plan> {
     let root = games(tmp, ENTRIES);
     let folder = tmp.folder(Path::new("Games").join(folder));
     let here = std::env::current_dir().unwrap();
@@ -17,7 +21,7 @@ pub(in crate::launch) fn planned_on_c(tmp: &Tmp, folder: &str, on_c: &[u8]) -> R
     let forbid = |path: &Path, _, _: Option<&Path>| Ok(path.into());
     let choose = |file: &Path, _: Option<&str>, _: Option<&str>| {
         assert_eq!(file.as_os_str().as_bytes(), on_c);
-        Ok(engine(Engine::Wine, "/usr"))
+        Ok(engine(used.clone(), "/usr"))
     };
     decide(request, root, &[], forbid, choose)
 }
@@ -79,6 +83,25 @@ fn no_complete_prefix_is_refused_and_nothing_is_made() {
         assert_eq!(code(Err::<(), _>(error)), "no_drive_c");
         assert_eq!(tree(&tmp.at("")), before);
     }
+}
+
+#[test]
+fn proton_has_a_drive_c_of_its_own() {
+    let tmp = Tmp::new("launch-plan", "c-proton");
+    let proton = || Engine::Proton("P 1".into());
+    let made = |used| planned_with(used, &tmp, "a", APP.as_bytes());
+    mark(&tmp, 2);
+    let error = made(proton()).unwrap_err();
+    assert_eq!(arg(&error, "engine"), "proton:P 1");
+    assert_eq!(error.code, "no_drive_c");
+    let own = marker(2).replace("/wine/", "/proton/");
+    let own = tmp.file(own, "");
+    assert_eq!(made(proton()).unwrap().engine_path(), Path::new(APP));
+    fs::remove_file(tmp.at(marker(2))).unwrap();
+    assert_eq!(code(made(Engine::Wine)), "no_drive_c");
+    fs::remove_file(&own).unwrap();
+    symlink(tmp.file("elsewhere", ""), &own).unwrap();
+    assert_eq!(code(made(proton())), "io_failed");
 }
 
 #[test]

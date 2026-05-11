@@ -167,7 +167,11 @@ fn decide(
 
 /// Without a complete prefix nothing is on drive C: yet. A hint, no protection: programs can write it.
 fn installed_there(root: &Root, unit: &Unit, folder: &Path, engine: &Engine) -> Result<()> {
-    let marker = format!(".crcr/units/{}/wine/{}", unit.id, wine::READY);
+    let prefix = match engine {
+        Engine::Proton(_) => "proton",
+        _ => "wine",
+    };
+    let marker = format!(".crcr/units/{}/{prefix}/{}", unit.id, wine::READY);
     match open(&root.dir, Path::new(&marker), OFlags::PATH) {
         Ok(_) => Ok(()),
         Err(Errno::NOENT) => {

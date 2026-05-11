@@ -238,3 +238,42 @@ fn a_deleted_current_folder_is_an_error() {
         assert_eq!(done.status.code(), Some(125));
     }
 }
+
+#[test]
+fn the_other_engine_is_named_after_an_own_error() {
+    let of = |engine| Installed {
+        engine,
+        folder: "/e".into(),
+    };
+    let (wine, proton) = (of(Engine::Wine), of(Engine::Proton("P 1".into())));
+    let native = of(Engine::Native);
+    let both = [wine.clone(), proton.clone(), proton.clone()];
+    let exe = "/home/a b/x.Exe";
+    let hint = |engine: &Installed, file: &str, limited, code, all: &[Installed]| {
+        let hint = other_engine(engine, Path::new(file), limited, code, || all.to_vec())?;
+        assert_eq!(hint.code, "hint_other_engine");
+        assert_eq!(hint.args[1], ("file", encode_path(Path::new(file))));
+        Some(hint.args[0].1.clone())
+    };
+    let failed = Some(1);
+    assert_eq!(hint(&wine, exe, false, failed, &both).unwrap(), "proton");
+    assert_eq!(hint(&proton, exe, false, Some(3), &both).unwrap(), "wine");
+    let quote = "/home/a\"b.exe";
+    assert_eq!(hint(&proton, quote, false, failed, &both).unwrap(), "wine");
+    for (case, engine, file, limited, code, all) in [
+        ("limit", &wine, exe, true, failed, &both[..]),
+        ("success", &wine, exe, false, Some(0), &both),
+        ("script", &proton, exe, false, Some(125), &both),
+        ("ctrl+c", &proton, exe, false, Some(130), &both),
+        ("signal", &wine, exe, false, None, &both),
+        ("only wine", &wine, exe, false, failed, &both[..1]),
+        ("only proton", &proton, exe, false, failed, &both[1..]),
+        ("linux", &native, exe, false, failed, &both),
+        ("drive", &proton, r"C:\x.exe", false, failed, &both),
+        ("package", &wine, "/home/x.msi", false, failed, &both),
+        ("batch", &wine, "/home/x.bat", false, failed, &both),
+        ("quote", &wine, quote, false, failed, &both),
+    ] {
+        assert_eq!(hint(engine, file, limited, code, all), None, "{case}");
+    }
+}

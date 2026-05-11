@@ -199,6 +199,19 @@ fn engines() {
         let folder = tmp.at(format!("Games/.crcr/units/{:032x}/{name}", 1));
         assert_eq!(mode(&folder), 0o700, "{name}");
     }
+    // Said until the marker is there, for each engine alone.
+    let first = || {
+        let bwrap = built(&tmp, &plan);
+        bwrap
+            .warnings
+            .iter()
+            .any(|one| one.code == "wine_first_start")
+    };
+    let marker = |name: &str| format!("Games/.crcr/units/{:032x}/{name}/.crcr-ready", 1);
+    tmp.file(marker("wine"), "");
+    assert!(first());
+    tmp.file(marker("proton"), "");
+    assert!(!first());
     let lock = tmp.at(format!("Games/.crcr/units/{:032x}/dist.lock", 1));
     assert_eq!(mode(&lock), 0o600);
 }

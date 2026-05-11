@@ -343,18 +343,22 @@ fn unused_host_is_empty() {
 }
 
 #[test]
-fn only_a_linux_program_has_parts() {
+fn each_engine_gets_the_inside_path() {
     let of = |engine| {
         let engine = Installed {
             engine,
             folder: PathBuf::new(),
         };
-        parts(&engine, Path::new("/sandbox/a b"), &["-x".into()], true)
+        let file = Path::new("/sandbox/a b");
+        parts(&engine, file, Path::new("/home/a b"), &["-x".into()], true)
     };
     let native = of(Engine::Native).unwrap();
     assert_eq!(native.argv, ["/sandbox/a b", "-x"]);
     assert!(native.env.is_empty() && native.stop.is_empty() && !native.needs_display);
     assert!(native.needs_xwayland);
-    let proton = of(Engine::Proton("9".into()));
-    assert_eq!(proton.unwrap_err().code, "not_built");
+    let proton = of(Engine::Proton("9".into())).unwrap();
+    assert_eq!(
+        proton.argv[3..],
+        ["/proton/proton", "run", "/sandbox/a b", "-x"]
+    );
 }

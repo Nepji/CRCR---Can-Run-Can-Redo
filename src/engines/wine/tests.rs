@@ -77,8 +77,8 @@ fn a_package_and_a_batch_get_windows_paths() {
     assert!(made(br#"/sandbox/a\"b.exe"#).is_ok());
 }
 
-/// The least of a program that `needs_window` reads.
-fn header(magic: u16, subsystem: u16) -> Vec<u8> {
+/// The least of a program that `console` reads.
+pub(in crate::engines) fn header(magic: u16, subsystem: u16) -> Vec<u8> {
     let mut bytes = vec![0; 64 + 94];
     bytes[..2].copy_from_slice(b"MZ");
     bytes[0x3c] = 64;
@@ -250,10 +250,29 @@ impl Script {
 }
 
 #[track_caller]
-fn said(output: &Output) -> &str {
+pub(in crate::engines) fn said(output: &Output) -> &str {
     let err = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "{}: {err}", output.status);
     std::str::from_utf8(&output.stdout).unwrap()
+}
+
+/// Changed here only on purpose: Proton shares the frame.
+#[test]
+fn the_text_of_the_script() {
+    let text = r#"[ -e '/prefix/.crcr-ready' ] && exec "$0" "$@"
+fail() { echo 'crcr: Windows could not be prepared in this sandbox.' >&2; exit 125; }
+command exec 9>'/tmp/.crcr-prefix' && flock 9 || fail
+if [ ! -e '/prefix/.crcr-ready' ]; then
+  trap 'exit 130' INT
+  find '/prefix' -xdev -mindepth 1 -delete &&
+  env -u DISPLAY -u WAYLAND_DISPLAY "$0" wineboot -i 9>&- >/dev/null 2>&1 </dev/null &&
+  "${0%/*}/wineserver" -w 9>&- && [ -s '/prefix/system.reg' ] &&
+  true >'/prefix/.crcr-ready' || fail
+fi
+exec 9>&-
+exec "$0" "$@"
+"#;
+    assert_eq!(script("/prefix", "/tmp"), text);
 }
 
 #[test]

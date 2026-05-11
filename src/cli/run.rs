@@ -1,6 +1,6 @@
 use crate::cli::out::Out;
 use crate::cli::tag::edit::locked;
-use crate::engines;
+use crate::engines::{self, Engine, Installed};
 use crate::error::{Error, Kind, Result, Warning};
 use crate::launch::io::{self, Io};
 use crate::launch::keeper::{self, client, poll_until};
@@ -17,6 +17,8 @@ use rustix::event::{PollFd, PollFlags};
 use serde_json::json;
 use std::collections::BTreeMap;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
+use std::os::unix::ffi::OsStrExt;
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 const ENDING: [i32; 4] = [SIGINT, SIGTERM, SIGQUIT, SIGHUP];
@@ -49,7 +51,8 @@ fn launch(mut request: Request, show: bool, out: &mut Out) -> Result<u8> {
     let (root, runtime, lock) = locked(find_root(&request.file)?)?;
     let plan = plan::make_in(request, root, &grants::load()?)?;
     let request = &plan.request;
-    let parts = |first| engines::parts(&plan.engine, &plan.engine_path(), &request.args, first);
+    let (file, program) = (plan.engine_path(), request.program());
+    let parts = |first| engines::parts(&plan.engine, &file, program, &request.args, first);
     parts(true)?;
     if request.once || request.viewer {
         return Err(Error::not_built());
@@ -87,10 +90,19 @@ fn launch(mut request: Request, show: bool, out: &mut Out) -> Result<u8> {
     let ended = follow(channel, &signals, &mut io, lock, limit, &unit, out);
     // The settings of the terminal are back before anything is printed.
     drop(io);
-    let (code, signal, hints) = match ended? {
+    let (code, signal, mut hints) = match ended? {
         Ended::Cancelled(signal) => return Ok(after(signal)),
         Ended::Exited(code, signal, hints) => (code, signal, hints),
     };
+    let limited = !plan.unit.limits.is_empty();
+    let installed = || engines::installed().unwrap_or_default();
+    hints.extend(other_engine(
+        &plan.engine,
+        program,
+        limited,
+        code,
+        installed,
+    ));
     let notes = hints.iter().map(|hint| {
         let args: BTreeMap<_, _> = hint.args.iter().cloned().collect();
         json!({ "code": hint.code, "args": args })
@@ -104,6 +116,35 @@ fn launch(mut request: Request, show: bool, out: &mut Out) -> Result<u8> {
         out.warning(hint);
     }
     Ok(signal.map_or(code.unwrap_or_default() as u8, after))
+}
+
+/// What a program without limits is told after its own error. Nothing after a signal, which `stop` uses,
+/// after 125, which the script of the engine explains itself, or after 130, its end by Ctrl+C.
+fn other_engine(
+    engine: &Installed,
+    program: &Path,
+    limited: bool,
+    code: Option<i32>,
+    installed: impl FnOnce() -> Vec<Installed>,
+) -> Option<Warning> {
+    code.filter(|code| !limited && !matches!(code, 0 | 125 | 130))?;
+    // Each engine has a drive C: of its own, and only Wine takes the other kinds.
+    let name = program.as_os_str().as_bytes();
+    if engines::on_c(program) || !name.to_ascii_lowercase().ends_with(b".exe") {
+        return None;
+    }
+    let other = match engine.engine {
+        Engine::Wine if !name.contains(&b'"') => "proton",
+        Engine::Proton(_) => "wine",
+        _ => return None,
+    };
+    let wine = other == "wine";
+    let found = installed();
+    let found = found.iter().any(|one| (one.engine == Engine::Wine) == wine);
+    found.then(|| Warning {
+        code: "hint_other_engine",
+        args: vec![("engine", other.into()), ("file", encode_path(program))],
+    })
 }
 
 fn after(signal: i32) -> u8 {

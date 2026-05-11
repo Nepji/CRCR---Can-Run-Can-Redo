@@ -303,20 +303,12 @@ fn unit_places(bwrap: &mut Bwrap, plan: &Plan) -> Result<()> {
     match &plan.engine.engine {
         Engine::Native => {}
         Engine::Wine => {
-            let prefix = own("wine")?;
-            // The first start is slow and silent.
-            if missing(&prefix, wine::READY) {
-                bwrap.warnings.push(Warning {
-                    code: "wine_first_start",
-                    args: vec![],
-                });
-            }
-            bwrap.give("--bind-fd", prefix, "/prefix");
+            give_prefix(bwrap, own("wine")?);
         }
         Engine::Proton(_) => {
             let proton = engine_folder(plan)?;
             let lock = has_lock(&proton);
-            bwrap.give("--bind-fd", own("proton")?, "/prefix");
+            give_prefix(bwrap, own("proton")?);
             bwrap.give("--ro-bind-fd", proton, "/proton");
             if lock {
                 let lock = place("dist.lock", FileType::RegularFile)?;
@@ -332,6 +324,17 @@ fn unit_places(bwrap: &mut Bwrap, plan: &Plan) -> Result<()> {
         bwrap.give(option, access(&target)?, &place);
     }
     Ok(())
+}
+
+fn give_prefix(bwrap: &mut Bwrap, prefix: OwnedFd) {
+    // The first start is slow and silent.
+    if missing(&prefix, wine::READY) {
+        bwrap.warnings.push(Warning {
+            code: "wine_first_start",
+            args: vec![],
+        });
+    }
+    bwrap.give("--bind-fd", prefix, "/prefix");
 }
 
 fn engine_folder(plan: &Plan) -> Result<OwnedFd> {

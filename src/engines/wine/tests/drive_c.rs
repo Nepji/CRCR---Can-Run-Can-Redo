@@ -53,9 +53,15 @@ fn nothing_is_looked_up() {
         assert_eq!(chosen(file, None, None), "Wine");
         assert_eq!(chosen(file, Some("wine"), Some("proton")), "Wine");
         assert_eq!(chosen(file, None, Some("wine")), "Wine");
-        // Until 0024 knows when a Proton prefix is complete.
-        assert_eq!(chosen(file, Some("proton"), None), "engine_wrong proton:P");
-        assert_eq!(chosen(file, None, Some("proton")), "engine_wrong proton:P");
+        // Proton takes programs only.
+        let exe = file.ends_with(b"exe");
+        let expected = if exe {
+            "Proton(\"P\")"
+        } else {
+            "engine_wrong proton:P"
+        };
+        assert_eq!(chosen(file, Some("proton"), None), expected);
+        assert_eq!(chosen(file, None, Some("proton")), expected);
         assert_eq!(
             chosen(file, Some("proton:Q"), None),
             "engine_missing proton:Q"
