@@ -27,6 +27,7 @@ mod sandbox {
     mod hostile {
         mod channel;
         mod display;
+        mod doctor;
         mod kernel;
         mod network;
         mod pins;

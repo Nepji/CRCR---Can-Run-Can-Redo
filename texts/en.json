@@ -156,7 +156,7 @@
   "lost_xwayland": "Proton and older programs cannot show windows.",
   "lost_wine": "Windows programs can start only with Proton.",
   "lost_proton": "Windows programs can start only with Wine.",
-  "escape_failed": "A program could get out of the sandbox: {reason}. Nothing will be started on this system.",
+  "escape_failed": "A program could get out of the sandbox: {reason}. Do not start untrusted programs on this system.",
   "fix_command": "Run: {command}",
   "fix_security": "Security updates must be switched on.",
   "fix_missing": "Missing: {names}. Install it the way your system does.",

@@ -38,19 +38,20 @@ pub fn ask(tool: &Path, args: &[&str], limit: Duration) -> Result<Output> {
     ask_with(tool, args, Stdio::null(), limit)
 }
 pub fn ask_with(tool: &Path, args: &[&str], input: Stdio, limit: Duration) -> Result<Output> {
+    let mut command = Command::new(tool);
+    command.args(args).env_clear().current_dir("/").stdin(input);
+    answer(command, limit)
+}
+
+/// The same for a command made by the caller; what it prints is collected.
+pub fn answer(mut command: Command, limit: Duration) -> Result<Output> {
+    let tool = show(command.get_program().as_bytes());
     let failed = |cause: io::Error| {
-        let part = show(tool.as_os_str().as_bytes());
+        let part = tool.clone();
         Error::new(Kind::Failed, "build_failed", vec![("part", part)]).because(cause)
     };
     let late = || failed(Errno::TIMEDOUT.into());
-    let mut command = Command::new(tool);
-    command
-        .args(args)
-        .env_clear()
-        .current_dir("/")
-        .stdin(input)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+    command.stdout(Stdio::piped()).stderr(Stdio::piped());
     let until = Instant::now() + limit;
     let mut child = sys::spawn(&mut command, &[]).map_err(failed)?;
     let pidfd = match pidfd_open(Pid::from_child(&child), PidfdFlags::empty()) {

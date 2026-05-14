@@ -10,8 +10,10 @@ pub enum State {
 pub struct Check {
     pub name: &'static str,
     pub state: State,
-    pub lost: Option<Warning>,
-    pub fix: Option<Warning>,
+    pub lost: Vec<Warning>,
+    pub fix: Vec<Warning>,
+    /// The technical cause, not translated.
+    pub detail: Option<String>,
 }
 pub fn all() -> Result<Vec<Check>> {
     Err(Error::not_built())

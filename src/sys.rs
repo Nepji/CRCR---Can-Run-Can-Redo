@@ -145,6 +145,18 @@ pub fn user_namespace_refused() -> bool {
         )
 }
 
+/// What TIOCSTI on `/dev/null` answers: ENOTTY, or EPERM where a filter stands in front.
+pub fn tiocsti_errno() -> i32 {
+    let null = match std::fs::File::open("/dev/null") {
+        Ok(null) => null,
+        Err(error) => return error.raw_os_error().unwrap_or(0),
+    };
+    let byte = 0u8;
+    // SAFETY: TIOCSTI reads the one byte behind the pointer.
+    let result = unsafe { libc::ioctl(null.as_raw_fd(), libc::TIOCSTI, &raw const byte) };
+    check(result).map_or_else(|error| error.raw_os_error().unwrap_or(0), |_| 0)
+}
+
 /// Signals a whole process group. Never 0, 1 or -1, which would reach more than one group.
 pub fn signal_group(group: u32, signal: i32) -> io::Result<()> {
     let group = i32::try_from(group).ok().filter(|group| *group > 1);
