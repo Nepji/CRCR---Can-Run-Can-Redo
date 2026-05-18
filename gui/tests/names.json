@@ -1,0 +1,47 @@
+{
+  "shown": [
+    {"in": "100%25 games", "path": true, "out": "100% games"},
+    {"in": "a%0Ab", "path": true, "out": "a\\x0ab"},
+    {"in": "%7F", "path": true, "out": "\\x7f"},
+    {"in": "%FFa", "path": true, "out": "\\xffa"},
+    {"in": "%E2%82", "path": true, "out": "\\xe2\\x82"},
+    {"in": "%1B[2J", "path": true, "out": "\\x1b[2J"},
+    {"in": "Ігри", "path": true, "out": "Ігри"},
+    {"in": "\u202e", "path": true, "out": "\\u{202e}"},
+    {"in": "%41", "path": true, "out": "%41"},
+    {"in": "%0a", "path": true, "out": "%0a"},
+    {"in": "%", "path": true, "out": "%"},
+    {"in": "%2", "path": true, "out": "%2"},
+    {"in": "%G1", "path": true, "out": "%G1"},
+    {"in": "%00", "path": true, "out": "%00"},
+    {"in": "%D0%86", "path": true, "out": "%D0%86"},
+    {"in": "a\nb", "path": true, "out": "a\\x0ab"},
+    {"in": "a\u0000b", "path": true, "out": "a\\x00b"},
+    {"in": "\u001b[2J", "path": false, "out": "\\x1b[2J"},
+    {"in": "\n", "path": false, "out": "\\x0a"},
+    {"in": "\u007f", "path": false, "out": "\\x7f"},
+    {"in": "\u0085", "path": false, "out": "\\u{85}"},
+    {"in": "%0A", "path": false, "out": "%0A"},
+    {"in": "Ігри", "path": false, "out": "Ігри"},
+    {"in": "\u0000\u001f\u009f\u061c\u200e\u200f", "path": false, "out": "\\x00\\x1f\\u{9f}\\u{61c}\\u{200e}\\u{200f}"},
+    {"in": "\u2028\u202e\u2066\u2069", "path": false, "out": "\\u{2028}\\u{202e}\\u{2066}\\u{2069}"},
+    {"in": " ~\u00a0\u200d\u2027\u202f\u2065\u206a", "path": false, "out": " ~\u00a0\u200d\u2027\u202f\u2065\u206a"}
+  ],
+  "text": [
+    {"code": "bad_place", "args": {"folder": "/a'b"}, "begins": "'/a'\\''b' cannot be a sandbox"},
+    {"code": "bad_place", "args": {"folder": "/100%25"}, "has": ["/100%"], "lacks": ["%25"]},
+    {"code": "net_failed", "args": {"reason": "{folder}", "folder": "/f"}, "has": [": {folder}.", "'/f'"]},
+    {"code": "net_failed", "args": {"reason": "\u001b"}, "has": ["\\x1b"]},
+    {"code": "net_failed", "args": {}, "has": ["{reason}"]},
+    {"code": "x\n", "args": {}, "begins": "x\\x0a", "lacks": ["\n"]}
+  ],
+  "language": [
+    {"var": "uk", "locale": "en_US.UTF-8", "lang": "uk"},
+    {"var": "en", "locale": "uk_UA.UTF-8", "lang": "en"},
+    {"var": null, "locale": "uk_UA.UTF-8", "lang": "uk"},
+    {"var": null, "locale": "uk", "lang": "uk"},
+    {"var": null, "locale": "ukx", "lang": "en"},
+    {"var": "de", "locale": "uk_UA", "lang": "uk"},
+    {"var": null, "locale": null, "lang": "en"}
+  ]
+}

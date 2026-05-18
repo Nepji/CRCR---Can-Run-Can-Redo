@@ -1,0 +1,3 @@
+{"args":{},"code":"clipboard","text":"A running program may read and replace what you copy. Check before you paste into a terminal.","type":"warning","v":1}
+{"joined":false,"type":"started","unit":".","v":1}
+{"code":0,"hints":[],"signal":null,"type":"exited","v":1}

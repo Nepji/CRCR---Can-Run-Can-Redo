@@ -1,0 +1,1 @@
+{"access":null,"engine":"native","file":"/T/box/closed/fail.sh","limits":[{"from":"closed","name":"no-net","via":null}],"once":false,"root":"/T/box","type":"plan","unit":"closed","v":1,"warnings":[{"args":{},"code":"clipboard"}]}
