@@ -2,7 +2,7 @@
 use super::args::{self, Given};
 use super::plan::{self, Request};
 use super::protocol::{FromKeeper, MAX_PACKET, Note, Tools, receive, send};
-use super::{network, sound, stage, tools, wayland};
+use super::{copies, network, sound, stage, tools, wayland};
 use crate::engines;
 use crate::error::{Args, Error, Kind, Result, Warning};
 use crate::names::{decode, encode, encode_path};
@@ -178,11 +178,16 @@ pub fn main() -> Result<u8> {
     match build(&cancel) {
         Ok((keeper, program, ready)) => {
             keeper.run(client, &signals, program, ready);
+            // The copy of a viewer that just ended, and any left over.
+            copies::sweep();
             Ok(0)
         }
         Err(error) => {
             // `build` has released both locks. Best effort: a client that is gone needs no answer.
             let _ = send(client.as_fd(), &refused(&error), &[]);
+            // The client must not wait for the sweep.
+            drop(client);
+            copies::sweep();
             Ok(error.exit(true))
         }
     }
@@ -256,22 +261,36 @@ fn runtime_folder(root: BorrowedFd<'_>, lock: &Lock) -> Result<(PathBuf, OwnedFd
     Ok((path, dir))
 }
 
+/// The runtime folder of `root` with `running`, shared.
+fn held(root: BorrowedFd<'_>, lock: &Lock) -> Result<(PathBuf, OwnedFd, Lock)> {
+    let (path, runtime) = runtime_folder(root, lock)?;
+    let running = lock::running(runtime.as_fd(), Hold::Shared)?.ok_or_else(busy)?;
+    Ok((path, runtime, running))
+}
+
 /// The sandbox, its first program and whether that may start. After an error nothing is left; locals
 /// go in reverse order, so `running` is released before `lock`.
 fn build(cancel: &Cancel<'_>) -> Result<(Keeper, Program, Result<()>)> {
     let (request, files, lock) = handover(cancel)?;
-    let root = find_root(&request.file)?;
-    let (path, runtime) = runtime_folder(root.dir.as_fd(), &lock)?;
-    let running = lock::running(runtime.as_fd(), Hold::Shared)?.ok_or_else(busy)?;
-    known::add(&root.path)?;
-    open_files(unit::folders(&root.tags).len() as u64, &root.path)?;
-    let plan = plan::make_in(request, root, &grants::load()?)?;
+    let viewer = request.viewer;
+    let (plan, path, runtime, running) = if viewer {
+        // Its folder is no sandbox: no root to find and nothing for `status` to list.
+        let plan = plan::make(request)?;
+        let (path, runtime, running) = held(plan.root.dir.as_fd(), &lock)?;
+        (plan, path, runtime, running)
+    } else {
+        let root = find_root(&request.file)?;
+        let (path, runtime, running) = held(root.dir.as_fd(), &lock)?;
+        known::add(&root.path)?;
+        open_files(unit::folders(&root.tags).len() as u64, &root.path)?;
+        let plan = plan::make_in(request, root, &grants::load()?)?;
+        (plan, path, runtime, running)
+    };
     let request = &plan.request;
-    if request.once || request.viewer {
+    if request.once {
         return Err(Error::not_built());
     }
-    let (file, program) = (plan.engine_path(), request.program());
-    let parts = engines::parts(&plan.engine, &file, program, &request.args, true)?;
+    let parts = plan.parts(true)?;
 
     let id = plan.unit.id.clone();
     let dir = lock::make(runtime.as_fd(), &id)?;
@@ -290,9 +309,11 @@ fn build(cancel: &Cancel<'_>) -> Result<(Keeper, Program, Result<()>)> {
     };
     let windowed = parts.needs_display || engines::needs_window(&plan.engine, request.program());
     let (display, no_display) = wayland::connect(dir.as_fd(), &id, windowed)?;
-    let sound = sound::start(dir.as_fd(), &path);
+    // A viewer is never heard, so no sound server is started for it.
+    let sound = (!viewer).then(|| sound::start(dir.as_fd(), &path));
+    let heard = sound.as_ref().and_then(|sound| sound.as_ref().ok());
     let given = Given {
-        sound: sound.as_ref().ok().map(|sound| sound.socket.as_path()),
+        sound: heard.map(|sound| sound.socket.as_path()),
         resolv_conf: network.as_ref().map(|network| network.resolv_conf.as_str()),
         wayland: display.as_ref().map(|display| display.socket.as_fd()),
     };
@@ -309,7 +330,7 @@ fn build(cancel: &Cancel<'_>) -> Result<(Keeper, Program, Result<()>)> {
         warnings.append(&mut network.warnings);
     }
     warnings.extend(no_display);
-    if let Err(reason) = &sound {
+    if let Some(Err(reason)) = &sound {
         warnings.push(Warning {
             code: "silent",
             args: vec![("reason", reason.clone())],
@@ -327,7 +348,7 @@ fn build(cancel: &Cancel<'_>) -> Result<(Keeper, Program, Result<()>)> {
         // Best effort: the next start removes it too.
         let _ = remove(dir.as_fd(), &path, &[SOCKET, wayland::SOCKET]);
     })?;
-    sandbox.sound = sound.ok();
+    sandbox.sound = sound.and_then(|sound| sound.ok());
     let ready = sandbox.ready(dir.as_fd(), &tools, bwrap, cancel, &LIMITS);
     let place = Place {
         runtime,

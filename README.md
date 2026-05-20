@@ -4,6 +4,9 @@ A tool for Linux that turns a folder into a sandbox: programs started from it wi
 
 **State: skeleton.** The commands exist, but none of them isolates or starts anything yet. Do not use it for protection.
 
+`crcr open FILE` shows a copy of one file in your default viewer, in a sandbox without network and sound. The copy is
+deleted afterwards, so changes made in the viewer are lost.
+
 ## Known limits
 While a program with a window runs, it may be able to read and replace the clipboard, also without focus, and to draw over
 the desktop, a false password prompt included. This depends on the desktop; the sandbox does not stop it.

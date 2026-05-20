@@ -113,7 +113,9 @@ pub(super) fn describe(plan: &Plan, parts: &Parts, files: Vec<OwnedFd>) -> (Know
         let path: PathBuf = plan.root.path.join(path).components().collect();
         encode_path(&path)
     };
-    let hints = plan.unit.limits.iter().map(|active| {
+    // A viewer's limit names its hidden copy folder, which helps nobody.
+    let named = plan.unit.limits.iter().filter(|_| !plan.request.viewer);
+    let hints = named.map(|active| {
         let args = [
             ("limit", limit_name(active.limit).into()),
             ("folder", full(&active.from)),

@@ -1,9 +1,10 @@
 //! One launch, decided completely (ADR 2.3, 3.4). Nothing is started or written here.
 
 use super::args::open;
+use super::copies;
 use super::protocol::Access;
 use super::view;
-use crate::engines::{self, Engine, Installed, wine};
+use crate::engines::{self, Engine, Installed, Parts, wine};
 use crate::error::{Error, Kind, Result, Warning};
 use crate::names::{decode, encode, encode_path};
 use crate::policy::forbidden::{self, Purpose, io_failed, typed, unresolved};
@@ -73,8 +74,25 @@ impl Plan {
         on_c.unwrap_or_else(|| self.inside())
     }
 
-    /// The working folder: that of the file, or the folder whose drive C: is meant.
+    /// What the engine adds. A viewer is named by `args`: the file must never be what starts.
+    pub fn parts(&self, first: bool) -> Result<Parts> {
+        let request = &self.request;
+        if request.viewer {
+            return Ok(Parts {
+                argv: request.args.clone(),
+                needs_display: true,
+                ..Parts::default()
+            });
+        }
+        let (file, args) = (self.engine_path(), &request.args);
+        engines::parts(&self.engine, &file, request.program(), args, first)
+    }
+
+    /// The working folder: that of the file, or the folder whose drive C: is meant; `/` for a viewer.
     pub fn cwd(&self) -> PathBuf {
+        if self.request.viewer {
+            return "/".into();
+        }
         let inside = self.inside();
         let parent = inside.parent().filter(|_| self.request.on_c.is_none());
         // Without the `/` at the end that the root has.
@@ -85,10 +103,7 @@ impl Plan {
 /// Decides everything and starts nothing. For `--plan` and the viewer: a launch calls `make_in` under the root's lock.
 pub fn make(mut request: Request) -> Result<Plan> {
     if request.viewer {
-        let data = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from);
-        let data = data.filter(|data| data.is_absolute());
-        let data = data.or_else(|| Some(std::env::home_dir()?.join(".local/share")));
-        return viewer(request, data.as_deref());
+        return viewer(request, copies::data().as_deref());
     }
     request.file = resolved(&request.file)?;
     let grants = grants::load()?;

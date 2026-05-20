@@ -2,9 +2,10 @@ use crate::cli::out::Out;
 use crate::cli::tag::edit::locked;
 use crate::engines::{self, Engine, Installed};
 use crate::error::{Error, Kind, Result, Warning};
+use crate::launch::copies;
 use crate::launch::io::{self, Io};
 use crate::launch::keeper::{self, client, poll_until};
-use crate::launch::plan::{self, Request};
+use crate::launch::plan::{self, Plan, Request};
 use crate::launch::protocol::{FromClient, FromKeeper, MAX_PACKET, receive, send};
 use crate::names::encode_path;
 use crate::policy::forbidden::{typed, unresolved};
@@ -46,15 +47,19 @@ fn launch(mut request: Request, show: bool, out: &mut Out) -> Result<u8> {
         plan::make(request)?.show(out);
         return Ok(0);
     }
+    copies::sweep();
     let path = typed(&request.file);
     request.file = std::fs::canonicalize(&path).map_err(|error| unresolved(&path, error))?;
     let (root, runtime, lock) = locked(find_root(&request.file)?)?;
     let plan = plan::make_in(request, root, &grants::load()?)?;
-    let request = &plan.request;
-    let (file, program) = (plan.engine_path(), request.program());
-    let parts = |first| engines::parts(&plan.engine, &file, program, &request.args, first);
-    parts(true)?;
-    if request.once || request.viewer {
+    start(plan, runtime, lock, out)
+}
+
+/// Everything after the plan; `lock` is that of the runtime folder.
+pub(super) fn start(plan: Plan, runtime: OwnedFd, lock: Lock, out: &mut Out) -> Result<u8> {
+    let (request, program) = (&plan.request, plan.request.program());
+    plan.parts(true)?;
+    if request.once {
         return Err(Error::not_built());
     }
 
@@ -73,7 +78,7 @@ fn launch(mut request: Request, show: bool, out: &mut Out) -> Result<u8> {
         .collect();
     let found = client::find(runtime.as_fd(), &plan.unit.id, &plan.root.path)?;
     let (channel, lock) = if let Some(channel) = found {
-        let join = client::join(&plan, &parts(false)?);
+        let join = client::join(&plan, &plan.parts(false)?);
         send(channel.as_fd(), &join, &files)?;
         (channel, Some(lock))
     } else {

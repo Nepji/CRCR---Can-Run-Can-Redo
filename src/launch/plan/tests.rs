@@ -371,3 +371,23 @@ fn wine_in_a_reserved_place() {
     let proton = engine(Engine::Proton("P".into()), "/home/user/p");
     assert!(go(proton).is_ok());
 }
+
+#[test]
+fn a_viewer_is_what_args_say() {
+    let tmp = Tmp::new("launch-plan", "parts");
+    let file = tmp.file("Games/a/x", "#!/bin/sh\n");
+    chmod(&file, 0o700);
+    let mut plan = viewed(&tmp, &file).unwrap();
+    plan.request.args = vec!["/usr/bin/view".into(), "/sandbox/x".into()];
+    let parts = plan.parts(true).unwrap();
+    assert_eq!(parts.argv, plan.request.args);
+    assert!(parts.needs_display && !parts.needs_xwayland);
+    assert!(parts.env.is_empty() && parts.stop.is_empty() && parts.mounts.is_empty());
+    assert_eq!(plan.cwd(), Path::new("/"));
+
+    let root = games(&tmp, &[(".", NO), ("a", NO)]);
+    let plan = make_in(request(&file), root, &[]).unwrap();
+    let inside = plan.engine_path();
+    let same = engines::parts(&plan.engine, &inside, &plan.request.file, &[], true).unwrap();
+    assert_eq!(plan.parts(true).unwrap().argv, same.argv);
+}

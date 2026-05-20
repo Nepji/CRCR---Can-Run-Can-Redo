@@ -211,7 +211,10 @@ fn a_world_sees_only_its_own_processes() {
         (ours, child)
     };
     let (channel, mut own) = start(world.command());
-    let (other_channel, mut other) = start(Command::new(binary()));
+    // Its sweep must not reach the user's data folder, and it must not carry this world's mark.
+    let mut foreign = Command::new(binary());
+    foreign.env_clear().env("HOME", "/nonexistent");
+    let (other_channel, mut other) = start(foreign);
     let seen: Vec<i32> = world.processes().iter().map(|(pid, _)| *pid).collect();
     // Both end with their channel.
     drop((channel, other_channel));

@@ -3,6 +3,7 @@ use super::*;
 use crate::launch::args::Bwrap;
 use crate::launch::network::Network;
 use rustix::process::{Pid, Signal, kill_process, pidfd_send_signal};
+use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
 
 const SHORT: Limits = Limits {
@@ -108,6 +109,8 @@ fn a_handover_has_four_or_five_descriptors() {
         let (ours, theirs) =
             socketpair(AddressFamily::UNIX, kind, SocketFlags::CLOEXEC, None).unwrap();
         let mut command = Command::new(binary());
+        // Its sweep must not reach the user's data folder.
+        command.env_clear().env("HOME", "/nonexistent");
         let mut keeper = command.arg("__keeper").stdin(theirs).spawn().unwrap();
         drop(command);
         let message = Handover {
@@ -488,4 +491,127 @@ fn a_network_without_its_rules_starts_nothing() {
         let _ = fs::remove_file(path.join(stage::SOCKET));
         world.gone(Duration::from_secs(2));
     }
+}
+
+/// The compositor of the `sandbox` tests: a viewer needs a display.
+struct Display(std::process::Child, PathBuf);
+
+impl Display {
+    fn new(world: &World) -> Display {
+        let folder = world.at("compositor");
+        fs::create_dir_all(&folder).unwrap();
+        let script = include_str!("../../../../tests/sandbox/probes/compositor.py");
+        let mut command = Command::new("/usr/bin/python3");
+        command.args(["-I", "-c", script]).arg(&folder);
+        command.env_clear().env("PATH", "/usr/bin");
+        command.stdout(Stdio::null()).stderr(Stdio::null());
+        let display = Display(command.spawn().unwrap(), folder.join("wayland-0"));
+        let dir = File::open(&folder).unwrap();
+        // The whole path is too long for an address.
+        let short = format!("/proc/self/fd/{}/wayland-0", dir.as_raw_fd());
+        let until = Instant::now() + Duration::from_secs(30);
+        while UnixStream::connect(&short).is_err() {
+            assert!(Instant::now() < until, "no compositor");
+            sleep(Duration::from_millis(20));
+        }
+        display
+    }
+}
+
+impl Drop for Display {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// What the "viewer" sees. argv: an address and an abstract name the host reaches, paths it must not see.
+const SEEN: &str = r#"
+import os, socket, sys
+def reached(family, address):
+    try:
+        socket.socket(family).connect(address)
+        return True
+    except OSError:
+        return False
+run = "/run/user/%d" % os.getuid()
+print(os.listdir("/sandbox"))
+print(open("/sandbox/note").read())
+print(os.getcwd())
+print([name for _, name in socket.if_nameindex()])
+print(reached(socket.AF_INET, ("127.0.0.1", int(sys.argv[1]))))
+print(reached(socket.AF_UNIX, "\0" + sys.argv[2]))
+print([n for n in ("DISPLAY", "PULSE_SERVER", "DBUS_SESSION_BUS_ADDRESS") if n in os.environ])
+print(os.path.exists(run + "/pulse"), os.path.exists(run + "/bus"))
+print(os.listdir("/home/user"))
+open("/home/user/new", "w").close()
+print([path for path in sys.argv[3:] if os.path.exists(path)])
+"#;
+
+/// R1 to R4. The command has no way to name a viewer, so the request is made by hand.
+#[test]
+#[ignore = "needs a real bwrap and KWin; run outside any other sandbox"]
+fn a_viewer_sees_only_its_copy() {
+    use std::os::linux::net::SocketAddrExt;
+    use std::os::unix::net::{SocketAddr, UnixListener};
+    let world = World::new("viewer");
+    let display = Display::new(&world);
+    let copy = |id: &str| {
+        let file = world.at(&format!("home/.local/share/crcr/open/{id}/file/note"));
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, "the text").unwrap();
+        file
+    };
+    let (file, other) = (copy(&"a".repeat(32)), copy(&"b".repeat(32)));
+
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port().to_string();
+    let name = format!("crcr-test-{}", std::process::id());
+    let address = SocketAddr::from_abstract_name(&name).unwrap();
+    let _abstract = UnixListener::bind_addr(&address).unwrap();
+    // The controls: without a sandbox both are reached.
+    std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    UnixStream::connect_addr(&address).unwrap();
+
+    let held = file.parent().unwrap().metadata().unwrap();
+    let above = File::open(world.at("run/crcr")).unwrap();
+    let folder = format!("{:x}-{:x}", held.dev(), held.ino());
+    let runtime = lock::make(above.as_fd(), &folder).unwrap();
+    let lock = lock::lock(runtime.as_fd()).unwrap();
+
+    let mut args: Vec<OsString> = ["/usr/bin/python3", "-I", "-c", SEEN, &port, &name]
+        .map(Into::into)
+        .into();
+    let hidden = [world.at("home"), world.at("home/Docs"), other];
+    args.extend(hidden.map(|path| path.into_os_string()));
+    let request = Request {
+        file: file.clone(),
+        on_c: None,
+        args,
+        engine: None,
+        once: false,
+        viewer: true,
+    };
+    let mut keeper = world.command();
+    keeper.env("WAYLAND_DISPLAY", &display.1);
+    keeper
+        .env("DISPLAY", ":77")
+        .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nowhere");
+    let null = File::open("/dev/null").unwrap();
+    let said = File::create(world.at("said")).unwrap();
+    let files = [null.as_fd(), said.as_fd(), said.as_fd()];
+    let channel = hand_over(keeper, &request, &files, lock).unwrap();
+    loop {
+        match answer(&channel) {
+            FromKeeper::Stopped {} => break,
+            FromKeeper::Warning { note } => assert_ne!(note.code, "silent", "{note:?}"),
+            FromKeeper::Exited { code, .. } => assert_eq!(code, Some(0)),
+            FromKeeper::Refused { note, .. } => panic!("{note:?}"),
+            _ => {}
+        }
+    }
+    let seen = fs::read_to_string(world.at("said")).unwrap();
+    let expected = "['note']\nthe text\n/\n['lo']\nFalse\nFalse\n[]\nFalse False\n[]\n[]\n";
+    assert_eq!(seen, expected);
+    world.gone(Duration::from_secs(5));
 }
