@@ -1,1 +1,13 @@
-# Written by task 0029.
+[Desktop Entry]
+Type=Service
+# Every regular file inherits from this type; folders do not.
+MimeType=application/octet-stream;
+X-KDE-Protocols=file
+X-KDE-MaxNumberOfUrls=1
+X-KDE-Priority=TopLevel
+Actions=crcr;
+
+[Desktop Action crcr]
+Name=Open with CRCR
+Name[uk]=Відкрити через CRCR
+Exec=crcr-gui %f
