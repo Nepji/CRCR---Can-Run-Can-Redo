@@ -39,14 +39,15 @@ pub struct Sound {
     _pipe: OwnedFd,
 }
 
-/// `dir` is the unit's runtime folder, `path` its name. Err: why the program starts silent; then
-/// nothing is left running.
-pub fn start(dir: BorrowedFd<'_>, path: &Path) -> Result<Sound, String> {
+/// `dir` is the unit's runtime folder, `path` its name, `bwrap` the checked one. Err: why the program
+/// starts silent; then nothing is left running.
+pub fn start(dir: BorrowedFd<'_>, path: &Path, bwrap: &Path) -> Result<Sound, String> {
     let find = |name: &str| {
         let tool = tools::find(name).and_then(|tool| tool.to_str().map(String::from));
         tool.ok_or_else(|| format!("{name} not found"))
     };
-    let (bwrap, pipewire) = (find("bwrap")?, find("pipewire")?);
+    let bwrap = bwrap.to_str().ok_or("bwrap not found")?;
+    let pipewire = find("pipewire")?;
     let (wireplumber, pactl, pacat) = (find("wireplumber")?, find("pactl")?, find("pacat")?);
     let runtime = std::env::var_os("XDG_RUNTIME_DIR").unwrap_or_default();
     let host = answering(Path::new(&runtime))?;
@@ -67,7 +68,8 @@ pub fn start(dir: BorrowedFd<'_>, path: &Path) -> Result<Sound, String> {
         let left = until.saturating_duration_since(Instant::now());
         tools::ask(Path::new(tool), args, left).ok()
     };
-    let found = ask(&pipewire, &["--version"]).and_then(|output| version(&output.stdout));
+    let found = ask(&pipewire, &["--version"])
+        .and_then(|output| tools::version(&output.stdout, "Linked with libpipewire "));
     if found.ok_or("the version of pipewire is unknown")? < OLDEST {
         return Err("pipewire is older than 1.3.81".into());
     }
@@ -77,13 +79,13 @@ pub fn start(dir: BorrowedFd<'_>, path: &Path) -> Result<Sound, String> {
     let args = server(folder, &numbers, &pipewire, &wireplumber);
     let keep = [filters.general.as_fd(), filters.families.as_fd()];
     etc::memfd("sound", SETTINGS)
-        .and_then(|settings| sound.add(&bwrap, &args, settings.into(), &keep))
+        .and_then(|settings| sound.add(bwrap, &args, settings.into(), &keep))
         .map_err(|_| "the sound server did not start")?;
 
     // In a box each time: it sees what a program will see, and leaves nothing in the user's home.
     let question = |args: &[&str]| {
         let args = question(folder, &pactl, args);
-        ask(&bwrap, &args.iter().map(String::as_str).collect::<Vec<_>>())
+        ask(bwrap, &args.iter().map(String::as_str).collect::<Vec<_>>())
     };
     ready(&sound.boxes[0].1, until, || {
         let output = question(&["list", "short", "sources"]);
@@ -93,7 +95,7 @@ pub fn start(dir: BorrowedFd<'_>, path: &Path) -> Result<Sound, String> {
         return Err("the sound server lets programs load modules".into());
     }
     sound
-        .add(&bwrap, &reader(folder, host, &pacat), Stdio::null(), &[])
+        .add(bwrap, &reader(folder, host, &pacat), Stdio::null(), &[])
         .map_err(|_| "the sound player did not start")?;
     Ok(sound)
 }
@@ -299,18 +301,6 @@ fn question(folder: &str, pactl: &str, args: &[&str]) -> Vec<String> {
     ]);
     all.extend(args.iter().map(|arg| arg.to_string()));
     all
-}
-
-/// From the line `Linked with libpipewire X.Y.Z`.
-fn version(stdout: &[u8]) -> Option<(u32, u32, u32)> {
-    let text = String::from_utf8_lossy(stdout);
-    let mut lines = text.lines();
-    let found = lines.find_map(|line| line.trim().strip_prefix("Linked with libpipewire "))?;
-    let numbers: Result<Vec<u32>, _> = found.split('.').map(str::parse).collect();
-    match numbers.ok()?[..] {
-        [major, minor, patch] => Some((major, minor, patch)),
-        _ => None,
-    }
 }
 
 /// The names in `pactl list short sources`; a line of another form counts as a name.

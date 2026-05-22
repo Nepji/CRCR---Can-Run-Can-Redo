@@ -15,6 +15,31 @@ use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
 const KILLED: Duration = Duration::from_secs(1);
+/// Older releases can write on the host while they make mount points (CVE-2026-87766).
+const OLDEST_BWRAP: (u32, u32, u32) = (0, 12, 0);
+
+/// Why `bwrap` cannot be used.
+#[derive(Debug, PartialEq)]
+pub enum BadBwrap {
+    Missing,
+    Setuid,
+    Unknown,
+    Old((u32, u32, u32)),
+}
+
+impl std::fmt::Display for BadBwrap {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            BadBwrap::Missing => f.write_str("bwrap not found"),
+            BadBwrap::Setuid => f.write_str("bwrap is setuid or setgid"),
+            BadBwrap::Unknown => f.write_str("the version of bwrap is unknown"),
+            BadBwrap::Old((a, b, c)) => {
+                let (x, y, z) = OLDEST_BWRAP;
+                write!(f, "bwrap {a}.{b}.{c} is older than {x}.{y}.{z}")
+            }
+        }
+    }
+}
 
 /// ADR 2.1, "Host tools"; None if missing or not trusted.
 pub fn find(name: &str) -> Option<PathBuf> {
@@ -31,6 +56,40 @@ fn find_in(folders: &[impl AsRef<Path>], name: &str, owner: u32) -> Option<PathB
                 && file.mode() & 0o111 != 0
         })
     })
+}
+/// ADR 3.10, for every launch.
+// shortcut: the version alone; the option checks, `once_missing` included, come back with the first
+// entry for an older package in `known-fixed.toml`
+pub fn bwrap() -> std::result::Result<PathBuf, BadBwrap> {
+    let bwrap = find("bwrap").ok_or(BadBwrap::Missing)?;
+    usable(&bwrap).map(|()| bwrap)
+}
+fn usable(bwrap: &Path) -> std::result::Result<(), BadBwrap> {
+    let file = std::fs::metadata(bwrap).map_err(|_| BadBwrap::Unknown)?;
+    // Before the question: a setuid program is not run even once.
+    if file.mode() & 0o6000 != 0 {
+        return Err(BadBwrap::Setuid);
+    }
+    let answer = ask(bwrap, &["--version"], Duration::from_secs(2)).ok();
+    let found = answer
+        .filter(|output| output.status.success())
+        .and_then(|output| version(&output.stdout, "bubblewrap "))
+        .ok_or(BadBwrap::Unknown)?;
+    if found < OLDEST_BWRAP {
+        return Err(BadBwrap::Old(found));
+    }
+    Ok(())
+}
+/// `X.Y.Z` after `prefix` at the start of a line.
+pub fn version(stdout: &[u8], prefix: &str) -> Option<(u32, u32, u32)> {
+    let text = String::from_utf8_lossy(stdout);
+    let mut lines = text.lines();
+    let found = lines.find_map(|line| line.trim().strip_prefix(prefix))?;
+    let numbers: std::result::Result<Vec<u32>, _> = found.split('.').map(str::parse).collect();
+    match numbers.ok()?[..] {
+        [major, minor, patch] => Some((major, minor, patch)),
+        _ => None,
+    }
 }
 /// Runs a tool and kills it after `limit`.
 // shortcut: a tool that prints more than a pipe holds (64 KiB) counts as hanging, read while waiting when a tool needs it

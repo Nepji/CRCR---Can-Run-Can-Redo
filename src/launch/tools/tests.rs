@@ -98,3 +98,77 @@ fn the_environment_is_empty() {
     assert!(output.status.success());
     assert_eq!(output.stdout, b"");
 }
+
+/// One folder for each test, which removes it.
+fn folder(test: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("target/tmp")
+        .join(format!("bwrap-{}-{test}", std::process::id()))
+}
+
+/// Written by another process: a file that this one writes is busy while another thread starts something.
+fn fake(base: &Path, name: &str, script: &str) -> PathBuf {
+    fs::create_dir_all(base).unwrap();
+    let file = base.join(name);
+    let write = r#"printf '#!/bin/sh\n%s\n' "$1" > "$0"; chmod 755 "$0""#;
+    let done = Command::new("/bin/sh")
+        .args(["-c", write])
+        .arg(&file)
+        .arg(script)
+        .status();
+    assert!(done.unwrap().success());
+    file
+}
+
+#[test]
+fn only_a_bwrap_that_says_a_new_enough_version() {
+    let base = folder("version");
+    let says = |number: &str| {
+        let script = format!("echo bubblewrap {number}");
+        usable(&fake(&base, number, &script))
+    };
+    for number in ["0.12.0", "0.12.1", "0.13.1", "1.0.0"] {
+        assert_eq!(says(number), Ok(()), "{number}");
+    }
+    for (number, old) in [
+        ("0.11.9", (0, 11, 9)),
+        ("0.9.0", (0, 9, 0)),
+        ("0.8.0", (0, 8, 0)),
+    ] {
+        assert_eq!(says(number), Err(BadBwrap::Old(old)), "{number}");
+    }
+    assert_eq!(
+        BadBwrap::Old((0, 8, 0)).to_string(),
+        "bwrap 0.8.0 is older than 0.12.0"
+    );
+    for (name, script) in [
+        ("empty", ""),
+        ("hello", "echo hello"),
+        ("short", "echo bubblewrap 1.0"),
+        ("suffix", "echo bubblewrap 0.12.0-rc1"),
+        ("stderr", "echo bubblewrap 0.12.0 >&2"),
+        ("failed", "echo bubblewrap 0.12.0; exit 1"),
+    ] {
+        let answer = usable(&fake(&base, name, script));
+        assert_eq!(answer, Err(BadBwrap::Unknown), "{name}");
+    }
+    let start = Instant::now();
+    let hangs = fake(&base, "hangs", "sleep 60");
+    assert_eq!(usable(&hangs), Err(BadBwrap::Unknown));
+    assert!(start.elapsed() < Duration::from_secs(5));
+    fs::remove_dir_all(&base).unwrap();
+}
+
+/// No setuid file is made: that one is the system's. A file that ran would give another answer.
+#[test]
+fn a_setuid_or_setgid_bwrap_is_not_asked() {
+    let base = folder("mode");
+    let setgid = fake(&base, "setgid", "echo bubblewrap 0.12.0");
+    fs::set_permissions(&setgid, Permissions::from_mode(0o2755)).unwrap();
+    let link = base.join("to-su");
+    symlink("/usr/bin/su", &link).unwrap();
+    for bwrap in [Path::new("/usr/bin/su"), &setgid, &link] {
+        assert_eq!(usable(bwrap), Err(BadBwrap::Setuid), "{bwrap:?}");
+    }
+    fs::remove_dir_all(&base).unwrap();
+}

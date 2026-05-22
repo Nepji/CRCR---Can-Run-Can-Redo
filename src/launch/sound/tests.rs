@@ -59,11 +59,12 @@ fn only_denied_access_counts_as_refused() {
 
 #[test]
 fn versions() {
+    const PREFIX: &str = "Linked with libpipewire ";
     let of = |number: &str| {
         let text = format!(
             "pipewire\nCompiled with libpipewire 9.9.9\nLinked with libpipewire {number}\n"
         );
-        version(text.as_bytes())
+        tools::version(text.as_bytes(), PREFIX)
     };
     for (text, number, enough) in [
         ("1.6.9", (1, 6, 9), true),
@@ -75,7 +76,7 @@ fn versions() {
         assert_eq!(number >= OLDEST, enough, "{text}");
     }
     assert_eq!(of("1.4"), None);
-    assert_eq!(version(b"pipewire 1.6.9\n"), None);
+    assert_eq!(tools::version(b"pipewire 1.6.9\n", PREFIX), None);
 }
 
 #[test]

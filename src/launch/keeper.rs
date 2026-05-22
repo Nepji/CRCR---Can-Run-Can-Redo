@@ -291,6 +291,8 @@ fn build(cancel: &Cancel<'_>) -> Result<(Keeper, Program, Result<()>)> {
         return Err(Error::not_built());
     }
     let parts = plan.parts(true)?;
+    // Before anything starts: the network and the sound server run tools of their own.
+    let checked = tools::bwrap().map_err(|bad| no_system(bad.to_string()))?;
 
     let id = plan.unit.id.clone();
     let dir = lock::make(runtime.as_fd(), &id)?;
@@ -310,7 +312,7 @@ fn build(cancel: &Cancel<'_>) -> Result<(Keeper, Program, Result<()>)> {
     let windowed = parts.needs_display || engines::needs_window(&plan.engine, request.program());
     let (display, no_display) = wayland::connect(dir.as_fd(), &id, windowed)?;
     // A viewer is never heard, so no sound server is started for it.
-    let sound = (!viewer).then(|| sound::start(dir.as_fd(), &path));
+    let sound = (!viewer).then(|| sound::start(dir.as_fd(), &path, &checked));
     let heard = sound.as_ref().and_then(|sound| sound.as_ref().ok());
     let given = Given {
         sound: heard.map(|sound| sound.socket.as_path()),
@@ -318,10 +320,9 @@ fn build(cancel: &Cancel<'_>) -> Result<(Keeper, Program, Result<()>)> {
         wayland: display.as_ref().map(|display| display.socket.as_fd()),
     };
     let mut bwrap = args::build(&plan, &given)?;
-    let missing = || no_system("bwrap not found".into());
     let tools = Tools {
         nft: network.as_ref().map(|network| encode_path(&network.nft)),
-        bwrap: encode_path(&tools::find("bwrap").ok_or_else(missing)?),
+        bwrap: encode_path(&checked),
     };
     let mut env = std::mem::take(&mut bwrap.env);
     env.extend(parts.env.iter().cloned());

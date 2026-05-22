@@ -314,4 +314,5 @@ fn a_handover_keeps_the_path_on_drive_c_and_an_absolute_folder() {
     assert_eq!(files.len(), 3);
 }
 
+mod old_bwrap;
 mod real;
