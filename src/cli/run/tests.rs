@@ -283,10 +283,16 @@ fn a_disposable_run_shares_the_root_with_nothing() {
     let tmp = crate::policy::forbidden::tests::Tmp::new("cli-run", "free");
     let runtime: OwnedFd = File::open(tmp.folder("runtime")).unwrap().into();
     let free = |once| free(&runtime, Path::new("/root"), once).map_err(|error| error.code);
-    let held = |hold| lock::running(runtime.as_fd(), hold).unwrap().unwrap();
-    for once in [false, true] {
-        assert_eq!(free(once), Ok(()));
-    }
+    // A process that another test starts keeps a copy of a lock until its `exec`: what must be free is asked again.
+    let again = || std::thread::sleep(std::time::Duration::from_millis(10));
+    let held = |hold| {
+        let taken = || lock::running(runtime.as_fd(), hold).unwrap();
+        (0..500)
+            .find_map(|_| taken().or_else(|| (again(), None).1))
+            .unwrap()
+    };
+    let is_free = |once| (0..500).any(|_| free(once).is_ok() || (again(), false).1);
+    assert!(is_free(false) && is_free(true));
     let other = held(Hold::Shared);
     assert_eq!((free(false), free(true)), (Ok(()), Err("running")));
     drop(other);
@@ -294,6 +300,6 @@ fn a_disposable_run_shares_the_root_with_nothing() {
     assert_eq!((free(false), free(true)), (Err("running"), Err("running")));
     drop(other);
     // Given back at once: the keeper takes it again.
-    assert_eq!(free(true), Ok(()));
+    assert!(is_free(true));
     held(Hold::Exclusive);
 }
