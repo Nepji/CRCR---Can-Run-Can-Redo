@@ -1,9 +1,11 @@
 use super::*;
 use crate::engines::{Engine, Installed};
-use crate::launch::plan::tests::{NO, engine, games, planned, viewed};
+use crate::launch::plan::tests::{NO, engine, games, grant, planned, viewed};
 use crate::names::{decode, encode_path};
 use crate::policy::forbidden::tests::{Tmp, code};
+use crate::store::grants::Mode;
 use std::collections::BTreeSet;
+use std::fs;
 use std::os::fd::AsFd;
 
 mod lists;
@@ -20,7 +22,7 @@ pub(in crate::launch) fn host(tmp: &Tmp) -> Host {
         base: tmp.at("sys"),
         lang: None,
         term: None,
-        own: std::fs::File::open(tmp.file("own", "")).unwrap().into(),
+        own: fs::File::open(tmp.file("own", "")).unwrap().into(),
         gpu: Gpu::default(),
     }
 }
@@ -45,7 +47,9 @@ fn shape(option: &str) -> (usize, Option<usize>) {
         | "--clearenv" => (0, None),
         "--uid" | "--gid" | "--hostname" | "--cap-drop" | "--add-seccomp-fd" | "--tmpfs"
         | "--proc" | "--dev" | "--perms" | "--dir" | "--remount-ro" | "--chdir" => (1, None),
-        "--symlink" | "--setenv" | "--ro-bind-data" | "--bind-fd" | "--ro-bind-fd" => (2, None),
+        "--overlay-src" | "--tmp-overlay" => (1, None),
+        "--symlink" | "--setenv" | "--ro-bind-data" | "--bind-data" | "--bind-fd"
+        | "--ro-bind-fd" => (2, None),
         "--ro-bind" | "--dev-bind-try" => (2, Some(0)),
         other => panic!("{other}"),
     }
@@ -70,7 +74,11 @@ fn built_as(plan: &Plan, given: &Given, host: &Host) -> Bwrap {
     let numbers: Vec<&str> = bwrap
         .args
         .iter()
-        .filter_map(|arg| arg.strip_prefix('@'))
+        .filter_map(|arg| {
+            arg.strip_prefix("/proc/self/fd/")
+                .unwrap_or(arg)
+                .strip_prefix('@')
+        })
         .collect();
     let expected: Vec<String> = (0..bwrap.files.len()).map(|n| n.to_string()).collect();
     assert_eq!(numbers, expected);
@@ -194,16 +202,6 @@ fn names_survive() {
 }
 
 #[test]
-fn once_is_not_built_yet() {
-    let tmp = Tmp::new("launch-args", "once");
-    let mut plan = planned(games(&tmp, &[(".", NO)]), ".", &[], native());
-    plan.request.once = true;
-    let result = build_with(&plan, &Given::default(), &host(&tmp));
-    assert_eq!(code(result), "not_built");
-    assert!(!tmp.at("Games/.crcr/units").exists());
-}
-
-#[test]
 fn the_real_system_can_be_asked() {
     let tmp = Tmp::new("launch-args", "real");
     let plan = planned(games(&tmp, &[(".", NO)]), ".", &[], native());
@@ -220,7 +218,7 @@ fn viewer() {
     let id = "a".repeat(32);
     let copy = tmp.file(format!("data/crcr/open/{id}/file/x.pdf"), "");
     let plan = viewed(&tmp, &copy).unwrap();
-    let socket = std::fs::File::open("/dev/null").unwrap();
+    let socket = fs::File::open("/dev/null").unwrap();
     let given = Given {
         resolv_conf: Some("nameserver 1.1.1.1\n"),
         wayland: Some(socket.as_fd()),
@@ -236,4 +234,113 @@ fn viewer() {
     let original = viewed(&tmp, &tmp.file("docs/x.pdf", "")).unwrap();
     let result = build_with(&original, &given, &host(&tmp));
     assert_eq!(code(result), "io_failed");
+}
+
+/// Every option a disposable run may have: none of them binds a file or folder for writing.
+const ALLOWED: &str = "--unshare-user --disable-userns --uid --gid --unshare-pid --unshare-ipc \
+    --unshare-uts --unshare-cgroup-try --unshare-net --hostname --cap-drop --new-session \
+    --die-with-parent --as-pid-1 --clearenv --add-seccomp-fd --ro-bind --ro-bind-fd --ro-bind-data \
+    --bind-data --symlink --tmpfs --remount-ro --proc --dev --dev-bind-try --perms --dir \
+    --overlay-src --tmp-overlay --setenv --chdir";
+
+const ENTRIES: [(&str, &[&str]); 5] = [
+    (".", NO),
+    ("u", NO),
+    ("u/seen", NO),
+    ("u/hid", ALONE),
+    ("side", ALONE),
+];
+
+fn options(bwrap: &Bwrap) -> Vec<&str> {
+    let (mut found, mut at) = (Vec::new(), 0);
+    while at < bwrap.args.len() {
+        found.push(bwrap.args[at].as_str());
+        at += shape(&bwrap.args[at]).0 + 1;
+    }
+    found
+}
+
+/// The unit `u` with an `rw` grant, in this engine; `once` as asked.
+fn plan(tmp: &Tmp, unit: &str, kind: &Engine, once: bool) -> Plan {
+    let mut entries = ENTRIES;
+    if unit == "side" {
+        entries[0].1 = NO;
+    }
+    let root = games(tmp, &entries);
+    let number = if unit == "." { 1 } else { 2 };
+    let grants = [grant(&root, number, &tmp.folder("data"), Mode::Rw)];
+    let folder = match kind {
+        Engine::Native => "".into(),
+        Engine::Wine => PathBuf::from("/usr"),
+        Engine::Proton(_) => {
+            tmp.file("proton/dist.lock", "");
+            tmp.at("proton")
+        }
+    };
+    let mut plan = planned(root, unit, &grants, engine(kind.clone(), folder));
+    plan.request.once = once;
+    plan
+}
+
+/// A finished prefix for every unit there may be.
+fn prepare(tmp: &Tmp) {
+    for number in [1, 2, 5] {
+        for name in ["wine", "proton"] {
+            let path = format!("Games/.crcr/units/{number:032x}/{name}/.crcr-ready");
+            tmp.file(path, "");
+        }
+    }
+}
+
+fn warned(bwrap: &Bwrap) -> Vec<&str> {
+    bwrap.warnings.iter().map(|one| one.code).collect()
+}
+
+#[test]
+fn nothing_is_writable_in_any_kind_of_unit() {
+    let proton = Engine::Proton("P".into());
+    for (number, kind) in [Engine::Native, Engine::Wine, proton].iter().enumerate() {
+        for (unit, ready) in [(".", false), ("u", true), ("side", true), ("u", false)] {
+            let tmp = Tmp::new("launch-once", &format!("{number}-{unit}-{ready}"));
+            if ready {
+                prepare(&tmp);
+            }
+            let ordinary = built(&tmp, &plan(&tmp, unit, kind, false));
+            if !ready {
+                fs::remove_dir_all(tmp.at("Games/.crcr/units")).unwrap();
+            }
+            let bwrap = built(&tmp, &plan(&tmp, unit, kind, true));
+            for option in options(&bwrap) {
+                let known = ALLOWED.split_whitespace().any(|one| one == option);
+                assert!(known, "{option}: {:?}", bwrap.args);
+            }
+            for (at, _) in bwrap
+                .args
+                .iter()
+                .enumerate()
+                .filter(|(_, a)| *a == "--overlay-src")
+            {
+                assert!(bwrap.args[at + 1].starts_with("/proc/self/fd/@"));
+                assert_eq!(bwrap.args[at + 2], "--tmp-overlay");
+            }
+            assert!(bwrap.pins.is_empty() && bwrap.identities.is_empty());
+            assert_eq!(bwrap.masks, ordinary.masks, "{unit}");
+            assert!(warned(&bwrap).contains(&"once_starts"));
+            assert!(!warned(&ordinary).contains(&"once_starts"));
+            assert!(!warned(&bwrap).contains(&"wine_first_start"));
+            let first = *kind != Engine::Native && !ready;
+            assert_eq!(warned(&bwrap).contains(&"wine_first_once"), first);
+            // Neither home, nor a prefix, nor Proton's lock file is made.
+            assert_eq!(tmp.at("Games/.crcr/units").exists(), ready);
+            let all = bwrap.args.join(" ");
+            assert!(all.contains("--perms 0700 --tmpfs /home/user"), "{all}");
+            assert_eq!(
+                all.contains("--tmp-overlay /prefix"),
+                *kind != Engine::Native && ready
+            );
+            assert_eq!(all.contains("--perms 0700 --tmpfs /prefix"), first);
+            let locked = matches!(kind, Engine::Proton(_));
+            assert_eq!(all.contains("--bind-data"), locked, "{all}");
+        }
+    }
 }

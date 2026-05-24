@@ -96,3 +96,38 @@ fn a_program_on_drive_c_joins_by_its_windows_path() {
     assert_eq!(argv, [r"C:\x y\%FF.exe", "-x"]);
     assert_eq!(cwd, "/sandbox/a/d e");
 }
+
+#[test]
+fn a_disposable_run_is_known_to_its_keeper() {
+    use crate::engines::Engine;
+    use crate::launch::plan::tests::{NO, engine, games, planned};
+    let tmp = Tmp::new("launch-client", "once");
+    let mut plan = planned(
+        games(&tmp, &[(".", NO)]),
+        ".",
+        &[],
+        engine(Engine::Native, ""),
+    );
+    for once in [false, true] {
+        plan.request.once = once;
+        let parts = plan.parts(false).unwrap();
+        assert_eq!(describe(&plan, &parts, vec![]).0.once, once);
+    }
+}
+
+#[test]
+fn a_bubblewrap_without_the_layer_is_missing_it() {
+    let tmp = Tmp::new("launch-client", "overlays");
+    let fake = |name: &str, help: &str| {
+        let path = tmp.at(name);
+        // Written by another process: a copy of our descriptor in another test would make it busy.
+        let mut sh = std::process::Command::new("/bin/sh");
+        let text = r#"printf '#!/bin/sh\necho "%s"\n' "$1" > "$0"; chmod 755 "$0""#;
+        sh.args(["-c", text]).arg(&path).arg(help);
+        assert!(sh.status().unwrap().success());
+        overlays(&path, ANSWER)
+    };
+    fake("new", "    --tmp-overlay DEST").unwrap();
+    let old = fake("old", "    --overlay-src SRC");
+    assert_eq!(old.map_err(|error| error.code), Err("once_missing"));
+}

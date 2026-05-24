@@ -65,6 +65,7 @@ impl World {
         let running = lock::running(runtime.as_fd(), Hold::Shared).unwrap();
         let unit = Known {
             id: "unit".into(),
+            once: false,
             folder: "/root/unit".into(),
             engine: "native".into(),
             limits: vec!["no-net".into()],
@@ -386,6 +387,19 @@ fn only_the_same_sandbox_can_be_joined() {
         world.turn();
         assert_eq!(refusal(&client), "differs");
     }
+    // The same sandbox, but a disposable one: it says so, and nobody joins it.
+    world.keeper.unit.once = true;
+    let client = world.client();
+    say(&client, &FromClient::Info {});
+    world.turn();
+    assert!(matches!(
+        heard(&client),
+        Some(FromKeeper::Info { once: true, .. })
+    ));
+    let client = world.client();
+    say(&client, &join());
+    world.turn();
+    assert_eq!(refusal(&client), "differs");
     world.keeper.stop = Some(0);
     let client = world.client();
     say(&client, &join());

@@ -52,6 +52,7 @@ pub(super) struct Place {
 /// What a join must agree with, and what `info` tells.
 pub(super) struct Known {
     pub id: String,
+    pub once: bool,
     pub folder: String,
     pub engine: String,
     pub limits: Vec<String>,

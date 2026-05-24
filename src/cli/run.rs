@@ -1,4 +1,5 @@
 use crate::cli::out::Out;
+use crate::cli::status::keepers;
 use crate::cli::tag::edit::locked;
 use crate::engines::{self, Engine, Installed};
 use crate::error::{Error, Kind, Result, Warning};
@@ -11,7 +12,7 @@ use crate::names::encode_path;
 use crate::policy::forbidden::{typed, unresolved};
 use crate::policy::unit::find_root;
 use crate::store::grants;
-use crate::store::lock::Lock;
+use crate::store::lock::{self, Hold, Lock};
 use crate::sys;
 use libc::{SIGCONT, SIGHUP, SIGINT, SIGQUIT, SIGTERM, SIGTSTP, SIGTTOU, SIGWINCH};
 use rustix::event::{PollFd, PollFlags};
@@ -59,9 +60,7 @@ fn launch(mut request: Request, show: bool, out: &mut Out) -> Result<u8> {
 pub(super) fn start(plan: Plan, runtime: OwnedFd, lock: Lock, out: &mut Out) -> Result<u8> {
     let (request, program) = (&plan.request, plan.request.program());
     plan.parts(true)?;
-    if request.once {
-        return Err(Error::not_built());
-    }
+    free(&runtime, &plan.root.path, request.once)?;
 
     let (input, output, errors) = (std::io::stdin(), std::io::stdout(), std::io::stderr());
     // The events have the output for themselves.
@@ -76,7 +75,12 @@ pub(super) fn start(plan: Plan, runtime: OwnedFd, lock: Lock, out: &mut Out) -> 
         .chain(&given.other_end)
         .map(AsFd::as_fd)
         .collect();
-    let found = client::find(runtime.as_fd(), &plan.unit.id, &plan.root.path)?;
+    // Nobody is there after `free`, and nothing may be joined.
+    let found = if request.once {
+        None
+    } else {
+        client::find(runtime.as_fd(), &plan.unit.id, &plan.root.path)?
+    };
     let (channel, lock) = if let Some(channel) = found {
         let join = client::join(&plan, &plan.parts(false)?);
         send(channel.as_fd(), &join, &files)?;
@@ -121,6 +125,18 @@ pub(super) fn start(plan: Plan, runtime: OwnedFd, lock: Lock, out: &mut Out) -> 
         out.warning(hint);
     }
     Ok(signal.map_or(code.unwrap_or_default() as u8, after))
+}
+
+/// A disposable run shares its root with nothing. Given back at once: the keeper takes it again,
+/// and `lock` stays held meanwhile.
+fn free(runtime: &OwnedFd, root: &Path, once: bool) -> Result<()> {
+    let hold = if once { Hold::Exclusive } else { Hold::Shared };
+    if lock::running(runtime.as_fd(), hold)?.is_some() {
+        return Ok(());
+    }
+    let programs = keepers::close_first(runtime.as_fd(), root)?;
+    let args = vec![("programs", programs), ("root", encode_path(root))];
+    Err(Error::new(Kind::Refused, "running", args))
 }
 
 /// What a program without limits is told after its own error. Nothing after a signal, which `stop` uses,

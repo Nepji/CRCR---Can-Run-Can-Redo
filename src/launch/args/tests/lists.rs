@@ -3,6 +3,7 @@
 use super::*;
 use crate::launch::plan::tests::{grant, seen};
 use crate::store::grants::Mode;
+use std::fs;
 
 const HEAD: &str = "--unshare-user --disable-userns --uid 1234 --gid 2345 --unshare-pid --unshare-ipc \
     --unshare-uts --unshare-cgroup-try [NET]--hostname crcr --cap-drop ALL --new-session --die-with-parent \
@@ -64,7 +65,7 @@ fn listed_child() {
     assert_eq!(bwrap.identities, identities(&tmp, &["", "a", "a/b", "d"]));
     assert_eq!(bwrap.masks, ["/sandbox/.crcr", "/sandbox/c"]);
     let units = tmp.at("Games/.crcr/units");
-    let names: Vec<_> = std::fs::read_dir(units)
+    let names: Vec<_> = fs::read_dir(units)
         .unwrap()
         .map(|e| e.unwrap().file_name())
         .collect();
@@ -130,8 +131,8 @@ fn access_flags() {
         let target = tmp.folder(Path::new("data").join(name));
         // A file works as well as a folder.
         if number == 0 {
-            std::fs::remove_dir(&target).unwrap();
-            std::fs::write(&target, "").unwrap();
+            fs::remove_dir(&target).unwrap();
+            fs::write(&target, "").unwrap();
         }
         for (mode, option) in [(Mode::Ro, "--ro-bind-fd"), (Mode::Rw, "--bind-fd")] {
             let root = games(&tmp, &[(".", NO)]);
@@ -149,7 +150,7 @@ fn display_and_sound() {
     let plan = planned(games(&tmp, &[(".", NO)]), ".", &[], native());
     let mut host = host(&tmp);
     host.gpu.env = vec![("NAME".into(), "100%".into()), ("BAD".into(), "@1".into())];
-    let socket = std::fs::File::open("/dev/null").unwrap();
+    let socket = fs::File::open("/dev/null").unwrap();
     let given = Given {
         resolv_conf: Some(""),
         wayland: Some(socket.as_fd()),
@@ -236,5 +237,57 @@ fn engine_that_is_gone() {
         let error = build_with(&plan, &Given::default(), &host(&tmp)).unwrap_err();
         let args = vec![("engine", "wine".into()), ("source", source.into())];
         assert_eq!((error.code, error.args), ("engine_missing", args));
+    }
+}
+
+#[test]
+fn the_layers_stand_where_the_folders_were() {
+    let tmp = Tmp::new("launch-once", "place");
+    prepare(&tmp);
+    let bwrap = built(&tmp, &plan(&tmp, "u", &Engine::Wine, true));
+    let places = "--overlay-src /proc/self/fd/@10 --tmp-overlay /sandbox \
+        --tmpfs /sandbox/.crcr --remount-ro /sandbox/.crcr \
+        --tmpfs /sandbox/side --remount-ro /sandbox/side \
+        --tmpfs /sandbox/u/hid --remount-ro /sandbox/u/hid \
+        --perms 0700 --tmpfs /home/user \
+        --overlay-src /proc/self/fd/@11 --tmp-overlay /prefix \
+        --ro-bind-fd @12 /access";
+    let got = middle(&bwrap);
+    let start = places.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(got.starts_with(&start), "{got}");
+
+    let alone = built(&tmp, &plan(&tmp, "side", &Engine::Native, true));
+    let places = "--tmpfs /sandbox --overlay-src /proc/self/fd/@10 --tmp-overlay /sandbox/side \
+        --remount-ro /sandbox";
+    assert!(middle(&alone).starts_with(places), "{}", middle(&alone));
+}
+
+#[test]
+fn an_unfinished_prefix_is_left_alone() {
+    let tmp = Tmp::new("launch-once", "half");
+    let plan = plan(&tmp, ".", &Engine::Wine, true);
+    let kept = tmp.file(
+        format!("Games/.crcr/units/{:032x}/wine/system.reg", 1),
+        "half",
+    );
+    let bwrap = built(&tmp, &plan);
+    assert!(middle(&bwrap).contains("--tmpfs /prefix"));
+    assert_eq!(warned(&bwrap), ["wine_first_once", "once_starts"]);
+    assert_eq!(fs::read_to_string(kept).unwrap(), "half");
+}
+
+#[test]
+fn a_swapped_parent_of_a_hidden_folder_stops_the_start() {
+    for once in [false, true] {
+        let tmp = Tmp::new("launch-once", &format!("swap-{once}"));
+        let entries = [(".", NO), ("a", NO), ("a/hid", ALONE)];
+        let mut plan = planned(games(&tmp, &entries), ".", &[], native());
+        plan.request.once = once;
+        let before = seen(&tmp.at("Games/a"));
+        fs::rename(tmp.at("Games/a"), tmp.at("Games/old")).unwrap();
+        tmp.folder("Games/a/hid");
+        assert_ne!(seen(&tmp.at("Games/a")), before);
+        let result = build_with(&plan, &Given::default(), &host(&tmp));
+        assert_eq!(code(result), "tags_lost");
     }
 }

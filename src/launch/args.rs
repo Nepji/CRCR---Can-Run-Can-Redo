@@ -12,7 +12,7 @@ use crate::policy::unit::{Root, inside, open_entry};
 use crate::store::grants;
 use crate::store::identity::Identity;
 use crate::store::tags::{Entry, Limit};
-use places::{FOLDER, access, folder, has_lock, identity, missing, unit_place};
+use places::{FOLDER, access, folder, has_lock, identity, missing, unit_found, unit_place};
 use rustix::fs::{CWD, FileType, OFlags};
 use std::ffi::{OsStr, OsString};
 use std::io::ErrorKind;
@@ -32,7 +32,7 @@ pub struct Given<'a> {
 }
 #[derive(Debug, Default)]
 pub struct Bwrap {
-    /// In `%XX`; `@N` alone stands for the number of `files[N]`.
+    /// In `%XX`; `@N` alone, or `/proc/self/fd/@N`, stands for the number of `files[N]`.
     pub args: Vec<String>,
     pub files: Vec<OwnedFd>,
     /// The inside places to compare with `identities`, in `%XX`.
@@ -62,6 +62,13 @@ impl Bwrap {
         self.give("--bind-fd", dir, &place);
         self.pins.push(place);
         Ok(())
+    }
+
+    /// `dir` below a layer in memory: nothing written there reaches it.
+    fn overlay(&mut self, dir: OwnedFd, place: &str) {
+        let source = format!("/proc/self/fd/@{}", self.files.len());
+        self.files.push(dir);
+        self.add(&["--overlay-src", &source, "--tmp-overlay", place]);
     }
 
     fn set(&mut self, name: &str, value: &[u8]) {
@@ -104,9 +111,6 @@ pub fn build(plan: &Plan, given: &Given) -> Result<Bwrap> {
 }
 
 pub(super) fn build_with(plan: &Plan, given: &Given, host: &Host) -> Result<Bwrap> {
-    if plan.request.once {
-        return Err(Error::not_built());
-    }
     let viewer = plan.request.viewer;
     if viewer && plan.unit.id.is_empty() {
         return Err(io_failed(&plan.request.file, "it is not the viewer's copy"));
@@ -225,6 +229,12 @@ pub(super) fn build_with(plan: &Plan, given: &Given, host: &Host) -> Result<Bwra
         bwrap.set(name, value.as_bytes());
     }
     bwrap.add(&["--chdir", "/"]);
+    if plan.request.once {
+        bwrap.warnings.push(Warning {
+            code: "once_starts",
+            args: vec![],
+        });
+    }
     bwrap.warnings.extend(host.gpu.warnings.iter().cloned());
     Ok(bwrap)
 }
@@ -263,6 +273,10 @@ fn root_view(bwrap: &mut Bwrap, plan: &Plan) -> Result<()> {
     };
     let show = |bwrap: &mut Bwrap, path: &Path| {
         let dir = folder(root, path)?;
+        if plan.request.once {
+            bwrap.overlay(dir, &place(path));
+            return Ok(());
+        }
         bwrap.pin(dir, &root.path.join(path), place(path))
     };
     let steps = view::walk(&root.tags, &plan.flagged, &plan.unit.folder, false)?;
@@ -275,6 +289,8 @@ fn root_view(bwrap: &mut Bwrap, plan: &Plan) -> Result<()> {
     }
     for step in &steps {
         match step {
+            // Seen through the layer above it, and checked all the same.
+            Step::Pin(path) if plan.request.once => drop(folder(root, path)?),
             Step::Pin(path) => show(bwrap, path)?,
             Step::Mask(path) => {
                 let mask = place(path);
@@ -298,19 +314,27 @@ fn unit_places(bwrap: &mut Bwrap, plan: &Plan) -> Result<()> {
         return Ok(());
     }
     let place = |name, kind| unit_place(&plan.root, &plan.unit.id, name, kind);
-    let own = |name| place(name, FileType::Directory);
-    bwrap.give("--bind-fd", own("home")?, "/home/user");
+    let once = plan.request.once;
+    if once {
+        bwrap.add(&["--perms", "0700", "--tmpfs", "/home/user"]);
+    } else {
+        let home = place("home", FileType::Directory)?;
+        bwrap.give("--bind-fd", home, "/home/user");
+    }
     match &plan.engine.engine {
         Engine::Native => {}
-        Engine::Wine => {
-            give_prefix(bwrap, own("wine")?);
-        }
+        Engine::Wine => give_prefix(bwrap, plan, "wine")?,
         Engine::Proton(_) => {
             let proton = engine_folder(plan)?;
             let lock = has_lock(&proton);
-            give_prefix(bwrap, own("proton")?);
+            give_prefix(bwrap, plan, "proton")?;
             bwrap.give("--ro-bind-fd", proton, "/proton");
-            if lock {
+            if lock && once {
+                // The script of Proton locks it for writing.
+                let empty = etc::memfd("dist.lock", "");
+                let empty = empty.map_err(|e| io_failed(Path::new("/proton/dist.lock"), e))?;
+                bwrap.give("--bind-data", empty, "/proton/dist.lock");
+            } else if lock {
                 let lock = place("dist.lock", FileType::RegularFile)?;
                 bwrap.give("--bind-fd", lock, "/proton/dist.lock");
             }
@@ -318,7 +342,7 @@ fn unit_places(bwrap: &mut Bwrap, plan: &Plan) -> Result<()> {
     }
     if let Some(grant) = &plan.unit.access {
         let target = target(grant);
-        let write = grant.mode == grants::Mode::Rw;
+        let write = grant.mode == grants::Mode::Rw && !once;
         let option = if write { "--bind-fd" } else { "--ro-bind-fd" };
         let place = encode(inside(&target).as_bytes());
         bwrap.give(option, access(&target)?, &place);
@@ -326,15 +350,31 @@ fn unit_places(bwrap: &mut Bwrap, plan: &Plan) -> Result<()> {
     Ok(())
 }
 
-fn give_prefix(bwrap: &mut Bwrap, prefix: OwnedFd) {
+fn give_prefix(bwrap: &mut Bwrap, plan: &Plan, name: &str) -> Result<()> {
+    let (root, id, kind) = (&plan.root, &plan.unit.id, FileType::Directory);
+    let once = plan.request.once;
+    let prefix = if once {
+        unit_found(root, id, name, kind)?
+    } else {
+        Some(unit_place(root, id, name, kind)?)
+    };
+    let new = (prefix.as_ref()).is_none_or(|prefix| missing(prefix, wine::READY));
     // The first start is slow and silent.
-    if missing(&prefix, wine::READY) {
-        bwrap.warnings.push(Warning {
-            code: "wine_first_start",
-            args: vec![],
-        });
+    if new {
+        let code = if once {
+            "wine_first_once"
+        } else {
+            "wine_first_start"
+        };
+        bwrap.warnings.push(Warning { code, args: vec![] });
     }
-    bwrap.give("--bind-fd", prefix, "/prefix");
+    match prefix {
+        Some(prefix) if !once => bwrap.give("--bind-fd", prefix, "/prefix"),
+        Some(prefix) if !new => bwrap.overlay(prefix, "/prefix"),
+        // Nothing of the host: an unfinished prefix stays as it is.
+        _ => bwrap.add(&["--perms", "0700", "--tmpfs", "/prefix"]),
+    }
+    Ok(())
 }
 
 fn engine_folder(plan: &Plan) -> Result<OwnedFd> {

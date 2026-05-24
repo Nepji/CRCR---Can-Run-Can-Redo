@@ -261,10 +261,11 @@ fn runtime_folder(root: BorrowedFd<'_>, lock: &Lock) -> Result<(PathBuf, OwnedFd
     Ok((path, dir))
 }
 
-/// The runtime folder of `root` with `running`, shared.
-fn held(root: BorrowedFd<'_>, lock: &Lock) -> Result<(PathBuf, OwnedFd, Lock)> {
+/// The runtime folder of `root` with `running`; a disposable run holds it alone.
+fn held(root: BorrowedFd<'_>, lock: &Lock, once: bool) -> Result<(PathBuf, OwnedFd, Lock)> {
     let (path, runtime) = runtime_folder(root, lock)?;
-    let running = lock::running(runtime.as_fd(), Hold::Shared)?.ok_or_else(busy)?;
+    let hold = if once { Hold::Exclusive } else { Hold::Shared };
+    let running = lock::running(runtime.as_fd(), hold)?.ok_or_else(busy)?;
     Ok((path, runtime, running))
 }
 
@@ -276,28 +277,29 @@ fn build(cancel: &Cancel<'_>) -> Result<(Keeper, Program, Result<()>)> {
     let (plan, path, runtime, running) = if viewer {
         // Its folder is no sandbox: no root to find and nothing for `status` to list.
         let plan = plan::make(request)?;
-        let (path, runtime, running) = held(plan.root.dir.as_fd(), &lock)?;
+        let (path, runtime, running) = held(plan.root.dir.as_fd(), &lock, false)?;
         (plan, path, runtime, running)
     } else {
         let root = find_root(&request.file)?;
-        let (path, runtime, running) = held(root.dir.as_fd(), &lock)?;
+        let (path, runtime, running) = held(root.dir.as_fd(), &lock, request.once)?;
         known::add(&root.path)?;
         open_files(unit::folders(&root.tags).len() as u64, &root.path)?;
         let plan = plan::make_in(request, root, &grants::load()?)?;
         (plan, path, runtime, running)
     };
     let request = &plan.request;
-    if request.once {
-        return Err(Error::not_built());
-    }
-    let parts = plan.parts(true)?;
     // Before anything starts: the network and the sound server run tools of their own.
     let checked = tools::bwrap().map_err(|bad| no_system(bad.to_string()))?;
+    if request.once {
+        client::overlays(&checked, LIMITS.stage)?;
+    }
+    let parts = plan.parts(true)?;
 
     let id = plan.unit.id.clone();
     let dir = lock::make(runtime.as_fd(), &id)?;
     let path = path.join(&id);
-    processes::wait_gone(runtime.as_fd(), Some(&id))?;
+    // A dying sandbox of any unit may still write below the layer.
+    processes::wait_gone(runtime.as_fd(), (!request.once).then_some(&id))?;
     let old = [SOCKET, stage::SOCKET, wayland::SOCKET];
     remove(dir.as_fd(), &path, &old)?;
 

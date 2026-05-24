@@ -61,6 +61,27 @@ pub(super) fn folder(root: &Root, path: &Path) -> Result<OwnedFd> {
 
 /// `.crcr/units/<id>/<name>` of the root, made if it is missing.
 pub(super) fn unit_place(root: &Root, id: &str, name: &str, kind: FileType) -> Result<OwnedFd> {
+    let made = unit_entry(root, id, name, kind, true)?;
+    made.ok_or_else(|| io_failed(&root.path.join(".crcr"), "it is gone"))
+}
+
+/// The same without making anything; None if it is not there.
+pub(super) fn unit_found(
+    root: &Root,
+    id: &str,
+    name: &str,
+    kind: FileType,
+) -> Result<Option<OwnedFd>> {
+    unit_entry(root, id, name, kind, false)
+}
+
+fn unit_entry(
+    root: &Root,
+    id: &str,
+    name: &str,
+    kind: FileType,
+    make: bool,
+) -> Result<Option<OwnedFd>> {
     let mut at = root.path.join(".crcr");
     let resolve = ResolveFlags::BENEATH | ResolveFlags::NO_XDEV;
     let enter = |dir: &OwnedFd, name: &str, flags| open_as(dir, Path::new(name), flags, resolve);
@@ -72,7 +93,9 @@ pub(super) fn unit_place(root: &Root, id: &str, name: &str, kind: FileType) -> R
     ] {
         at.push(part);
         let failed = |error: Errno| io_failed(&at, error);
-        let made = if kind == FileType::Directory {
+        let made = if !make {
+            Ok(())
+        } else if kind == FileType::Directory {
             mkdirat(&dir, part, Mode::RWXU)
         } else {
             let new = OFlags::CREATE | OFlags::EXCL | OFlags::WRONLY | OFlags::CLOEXEC;
@@ -83,7 +106,10 @@ pub(super) fn unit_place(root: &Root, id: &str, name: &str, kind: FileType) -> R
         {
             return Err(failed(error));
         }
-        dir = enter(&dir, part, OFlags::PATH).map_err(failed)?;
+        dir = match enter(&dir, part, OFlags::PATH) {
+            Err(Errno::NOENT) if !make => return Ok(None),
+            entered => entered.map_err(failed)?,
+        };
         let stat = fstat(&dir).map_err(failed)?;
         if FileType::from_raw_mode(stat.st_mode) != kind {
             return Err(io_failed(&at, "it has the wrong type"));
@@ -92,7 +118,7 @@ pub(super) fn unit_place(root: &Root, id: &str, name: &str, kind: FileType) -> R
             return Err(io_failed(&at, "it belongs to another user"));
         }
     }
-    Ok(dir)
+    Ok(Some(dir))
 }
 
 /// The target of an access flag, if its path still leads there without a link.

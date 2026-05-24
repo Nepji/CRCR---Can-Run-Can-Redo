@@ -316,3 +316,35 @@ fn a_handover_keeps_the_path_on_drive_c_and_an_absolute_folder() {
 
 mod old_bwrap;
 mod real;
+
+/// Refused before anything is built, so no real sandbox is needed.
+#[test]
+fn a_disposable_run_holds_running_alone() {
+    let world = World::new("once-running");
+    let file = world.program("home/Box/run.sh");
+    let runtime = File::open(world.runtime()).unwrap();
+    for (held, once) in [
+        (Hold::Shared, true),
+        (Hold::Exclusive, false),
+        (Hold::Exclusive, true),
+    ] {
+        let running = lock::running(runtime.as_fd(), held).unwrap().unwrap();
+        let lock = lock::lock(runtime.as_fd()).unwrap();
+        let request = Request {
+            file: file.clone(),
+            on_c: None,
+            args: vec![],
+            engine: None,
+            once,
+            viewer: false,
+        };
+        let null = File::open("/dev/null").unwrap();
+        let channel = hand_over(world.command(), &request, &[null.as_fd(); 3], lock).unwrap();
+        match answer(&channel) {
+            FromKeeper::Refused { note, .. } => assert_eq!(note.code, "busy", "{once}"),
+            other => panic!("{once}: {other:?}"),
+        }
+        // Not only closed: a process that another test starts may hold a copy until its `exec`.
+        flock(&running.file, FlockOperation::Unlock).unwrap();
+    }
+}

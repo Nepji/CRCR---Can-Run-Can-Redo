@@ -142,15 +142,21 @@ fn connection(dir: BorrowedFd<'_>) -> Result<OwnedFd> {
     Ok(control)
 }
 
-/// A whole `@N` is a descriptor, everything else is `%XX` text. None: a bad number or bad text.
+/// A whole `@N` is a descriptor, also as `/proc/self/fd/@N`; everything else is `%XX` text.
+/// None: a bad number or bad text.
 fn fill(args: &[String], files: &[i32]) -> Option<Vec<Vec<u8>>> {
-    let one = |arg: &String| match arg.strip_prefix('@') {
-        Some(number) => {
-            let index: usize = number.parse().ok()?;
-            let file = files.get(index)?;
-            (index.to_string() == number).then(|| file.to_string().into_bytes())
+    const LINK: &str = "/proc/self/fd/";
+    let one = |arg: &String| {
+        let link = arg.strip_prefix(LINK).filter(|rest| rest.starts_with('@'));
+        let (before, rest) = link.map_or(("", arg.as_str()), |rest| (LINK, rest));
+        match rest.strip_prefix('@') {
+            Some(number) => {
+                let index: usize = number.parse().ok()?;
+                let file = files.get(index)?;
+                (index.to_string() == number).then(|| format!("{before}{file}").into_bytes())
+            }
+            None => names::decode(arg),
         }
-        None => names::decode(arg),
     };
     args.iter().map(one).collect()
 }

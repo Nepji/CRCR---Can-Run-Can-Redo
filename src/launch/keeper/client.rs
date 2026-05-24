@@ -6,7 +6,7 @@ use crate::engines::Parts;
 use crate::error::{Error, Kind, Result, Warning};
 use crate::launch::plan::{Plan, engine_name};
 use crate::launch::protocol::{FromClient, FromKeeper, MAX_MESSAGE, Note, receive, send};
-use crate::launch::stage;
+use crate::launch::{stage, tools};
 use crate::names::{encode, encode_path};
 use crate::store::tags::Limit;
 use crate::texts;
@@ -79,6 +79,14 @@ fn ask(channel: OwnedFd, root: &Path) -> Result<Answer> {
     }
 }
 
+/// Without the option nothing may start, rather than a run that lasts.
+pub(super) fn overlays(bwrap: &Path, limit: Duration) -> Result<()> {
+    let help = tools::ask(bwrap, &["--help"], limit)?.stdout;
+    let found = String::from_utf8_lossy(&help).contains("--tmp-overlay");
+    let missing = || Error::new(Kind::System, "once_missing", vec![]);
+    found.then_some(()).ok_or_else(missing)
+}
+
 /// What a program needs and expects of the sandbox; the keeper compares it with its own.
 pub fn join(plan: &Plan, parts: &Parts) -> FromClient {
     let mut limits: Vec<String> = (plan.unit.limits.iter())
@@ -126,6 +134,7 @@ pub(super) fn describe(plan: &Plan, parts: &Parts, files: Vec<OwnedFd>) -> (Know
         }
     });
     let unit = Known {
+        once: plan.request.once,
         id: plan.unit.id.clone(),
         folder: full(&plan.unit.folder),
         engine,

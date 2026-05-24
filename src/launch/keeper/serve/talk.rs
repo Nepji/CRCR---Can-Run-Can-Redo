@@ -18,8 +18,9 @@ impl Keeper {
                 access,
             } if client.job.is_none() && matches!(files.len(), 3 | 4) => {
                 let unit = &self.unit;
-                let same =
-                    (&engine, &limits, &access) == (&unit.engine, &unit.limits, &unit.access);
+                // Nobody joins a disposable run: what it does would be lost without a word.
+                let same = !unit.once
+                    && (&engine, &limits, &access) == (&unit.engine, &unit.limits, &unit.access);
                 let program = Program {
                     name: program,
                     argv,
@@ -61,7 +62,7 @@ impl Keeper {
                     version: VERSION.trim().into(),
                     unit: unit.id.clone(),
                     engine: unit.engine.clone(),
-                    once: false,
+                    once: unit.once,
                     limits: unit.limits.clone(),
                     access: unit.access.clone(),
                     programs: self.jobs.values().map(|job| job.name.clone()).collect(),

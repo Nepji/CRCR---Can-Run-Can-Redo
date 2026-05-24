@@ -28,6 +28,22 @@ fn only_a_whole_number_after_the_sign_is_a_descriptor() {
 }
 
 #[test]
+fn a_descriptor_may_be_named_by_its_link() {
+    for (arg, bytes) in [
+        ("/proc/self/fd/@0", &b"/proc/self/fd/20"[..]),
+        ("/proc/self/fd/@12", b"/proc/self/fd/32"),
+        ("/proc/self/fd/0", b"/proc/self/fd/0"),
+        ("a/proc/self/fd/@0", b"a/proc/self/fd/@0"),
+    ] {
+        assert_eq!(filled(arg).as_deref(), Some(bytes), "{arg}");
+    }
+    // `%400` stays text behind the link too, and is not the canonical form of `@0`.
+    for end in ["@", "@13", "@01", "@0/x", "@x", "%400"] {
+        assert_eq!(filled(&format!("/proc/self/fd/{end}")), None, "{end}");
+    }
+}
+
+#[test]
 fn options_file_starts_at_the_first_option() {
     let control = File::open("/dev/null").unwrap();
     let options = [b"--dir".to_vec(), vec![], b"a b".to_vec()];

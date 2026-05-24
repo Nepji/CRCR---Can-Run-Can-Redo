@@ -277,3 +277,23 @@ fn the_other_engine_is_named_after_an_own_error() {
         assert_eq!(hint(engine, file, limited, code, all), None, "{case}");
     }
 }
+
+#[test]
+fn a_disposable_run_shares_the_root_with_nothing() {
+    let tmp = crate::policy::forbidden::tests::Tmp::new("cli-run", "free");
+    let runtime: OwnedFd = File::open(tmp.folder("runtime")).unwrap().into();
+    let free = |once| free(&runtime, Path::new("/root"), once).map_err(|error| error.code);
+    let held = |hold| lock::running(runtime.as_fd(), hold).unwrap().unwrap();
+    for once in [false, true] {
+        assert_eq!(free(once), Ok(()));
+    }
+    let other = held(Hold::Shared);
+    assert_eq!((free(false), free(true)), (Ok(()), Err("running")));
+    drop(other);
+    let other = held(Hold::Exclusive);
+    assert_eq!((free(false), free(true)), (Err("running"), Err("running")));
+    drop(other);
+    // Given back at once: the keeper takes it again.
+    assert_eq!(free(true), Ok(()));
+    held(Hold::Exclusive);
+}
