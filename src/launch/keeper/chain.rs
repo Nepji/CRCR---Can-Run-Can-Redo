@@ -60,7 +60,9 @@ pub(super) fn build_failed(part: &str) -> Error {
     Error::new(Kind::Failed, "build_failed", vec![("part", part.into())])
 }
 
-pub(super) fn no_system(reason: String) -> Error {
+pub(super) fn no_system(mut reason: String) -> Error {
+    // The text puts its own full stop behind it.
+    reason.truncate(reason.trim_end_matches(['.', ' ']).len());
     Error::new(Kind::System, "no_system", vec![("reason", reason)])
 }
 

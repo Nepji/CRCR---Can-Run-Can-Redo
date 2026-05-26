@@ -15,6 +15,8 @@ fn the_text_of_bwrap_chooses_the_refusal() {
         assert_eq!((error.code, error.kind), ("no_system", Kind::System));
         assert_eq!(error.args[0].1, text.lines().next().unwrap());
     }
+    let error = ended_with(b"bwrap: No new namespace. See 'sysctl'. \n");
+    assert_eq!(error.args[0].1, "bwrap: No new namespace. See 'sysctl'");
     let error = ended_with(b"bwrap: Can't mount\x1b[2J\xff\n");
     assert_eq!(error.code, "build_failed");
     assert_eq!(error.args, [("part", "bubblewrap".to_string())]);

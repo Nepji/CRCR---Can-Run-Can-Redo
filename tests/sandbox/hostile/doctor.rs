@@ -55,7 +55,7 @@ fn a_good_system_passes_and_nothing_is_left() {
     let (before, settings_before) = (left(&world), settings(&world));
     let run = world.run(&["doctor"]);
     assert_eq!(run.code(), 0, "{}{}", run.out, run.err);
-    assert!(run.out.starts_with("ok  Escape self-test ("), "{}", run.out);
+    assert!(run.out.contains("\nok  Escape self-test ("), "{}", run.out);
     assert!(run.out.contains("covers Linux programs"), "{}", run.out);
     assert!(run.out.contains("crcr-doctor-old"), "{}", run.out);
     assert_eq!(world.read("home/crcr-doctor-old/kept"), "kept");
@@ -64,7 +64,9 @@ fn a_good_system_passes_and_nothing_is_left() {
     assert_eq!(run.code(), 0, "{}{}", run.out, run.err);
     assert_eq!(run.out.lines().count(), 1, "{}", run.out);
     let line: Value = serde_json::from_str(&run.out).unwrap();
-    assert_eq!(line["data"]["checks"][0]["state"], "ok", "{line}");
+    let checks = line["data"]["checks"].as_array().unwrap();
+    let escape = checks.iter().find(|check| check["name"] == "escape");
+    assert_eq!(escape.unwrap()["state"], "ok", "{line}");
 
     world.gone(10);
     assert_eq!(left(&world), before);
@@ -175,7 +177,13 @@ fn without_user_namespaces_it_blocks() {
     let command = world.command(PYTHON, &["-c", filter, "refuse", binary, "doctor"]);
     let run = world.start(command).finish();
     assert_eq!(run.code(), 4, "{}{}", run.out, run.err);
-    assert!(run.out.starts_with("blocked  "), "{}", run.out);
+    for line in [
+        "\nblocked  User namespaces",
+        "\nblocked  Escape self-test (covers Linux programs without allowed folders; did not finish: not run)",
+        "\nLaunches do not work",
+    ] {
+        assert!(run.out.contains(line), "{}", run.out);
+    }
     world.gone(10);
     assert_eq!(left(&world), before);
 }

@@ -1,1 +1,11 @@
-# Written by task 0027.
+# Packages that carry a fix although their version number looks too old. Exact versions only. v1: none.
+# A bwrap entry needs the advisory read AND a symlink test on that package; a kernel entry needs the advisory.
+# The first entry also brings the lookup of package versions: a test fails until then.
+# [[package]]
+# cve = "CVE-0000-0000"
+# distribution = "ID"          # of /etc/os-release
+# release = "VERSION_ID"
+# name = "bubblewrap"
+# version = "exact version of the package"
+# source = "https://..."       # the advisory
+# checked = "YYYY-MM-DD"

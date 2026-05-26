@@ -212,6 +212,12 @@ fn open(dir: BorrowedFd<'_>, path: &Path, flags: OFlags) -> io::Result<OwnedFd> 
     Ok(openat(dir, path, flags, Mode::empty())?)
 }
 
+/// The names of the globals on a socket that `connect` gave, for `doctor`.
+pub fn offered(socket: &OwnedFd) -> io::Result<Vec<String>> {
+    let globals = Wire::to(socket, Instant::now() + LIMIT)?.globals()?;
+    Ok(globals.into_iter().map(|(_, name)| name).collect())
+}
+
 /// `wl_display`, and the numbers that this client gives out.
 const DISPLAY: u32 = 1;
 const REGISTRY: u32 = 2;

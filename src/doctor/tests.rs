@@ -40,11 +40,17 @@ impl Write for Kept {
     }
 }
 
+fn system() -> Warning {
+    fixes::system("ID=fedora\nVERSION_ID=44\n")
+}
+
 fn printed(check: &Check, json: bool) -> (u8, String) {
     let kept = Kept::default();
     let (out, err) = (Box::new(kept.clone()), Box::new(kept.clone()));
     let exit = report(
-        check,
+        &system(),
+        std::slice::from_ref(check),
+        true,
         texts::Lang::En,
         &mut Out::new(json, texts::Lang::En, out, err),
     );
@@ -59,7 +65,11 @@ fn a_finished_test_with_nothing_out_is_ok() {
     assert_eq!(check.detail.as_deref(), Some(REACH));
     let (exit, text) = printed(&check, false);
     assert_eq!(exit, 0);
-    assert_eq!(text, format!("ok  Escape self-test ({REACH})\n"));
+    let expected = format!(
+        "fedora 44 is supported.\nok  Escape self-test ({REACH})\nLaunches work on this system.\n{}\n",
+        texts::text(texts::Lang::En, "honest", &vec![])
+    );
+    assert_eq!(text, expected);
 
     let check = line(tried(refused("net_failed"), done()));
     assert_eq!(check.state, State::Ok);
@@ -85,7 +95,8 @@ fn what_got_out_blocks() {
     );
     let (exit, text) = printed(&check, false);
     assert_eq!(exit, 4);
-    assert!(text.starts_with("blocked  "), "{text}");
+    assert!(text.contains("\nblocked  "), "{text}");
+    assert!(text.contains("\nLaunches do not work"), "{text}");
     assert!(text.contains("\n    A program could get out"), "{text}");
 }
 
@@ -118,12 +129,14 @@ fn json_agrees_with_the_text() {
     let value: Value = serde_json::from_str(text.strip_suffix('\n').unwrap()).unwrap();
     assert_eq!(
         value,
-        json!({"v":1,"type":"result","command":"doctor","data":{"checks":[
+        json!({"v":1,"type":"result","command":"doctor","data":{
+            "system":{"code":"system_supported","text":"fedora 44 is supported."},"checks":[
             {"name":"escape","state":"ok","text":"Escape self-test","fix":null,"cause":REACH}]}})
     );
 
     check.detail = Some("a\x1b".into());
-    assert_eq!(printed(&check, false).1, "ok  Escape self-test (a\\x1b)\n");
+    let text = printed(&check, false).1;
+    assert!(text.contains("\nok  Escape self-test (a\\x1b)\n"), "{text}");
 }
 
 #[test]
@@ -134,7 +147,9 @@ fn after_a_signal_the_line_is_still_said() {
     let kept = Kept::default();
     let (out, err) = (Box::new(kept.clone()), Box::new(kept.clone()));
     let mut out = Out::new(false, texts::Lang::En, out, err);
-    assert_eq!(finish(&check, Some(SIGINT), texts::Lang::En, &mut out), 130);
+    let exit = finish(&system(), &[check], Some(SIGINT), texts::Lang::En, &mut out);
+    assert_eq!(exit, 130);
     let text = String::from_utf8(kept.0.borrow().clone()).unwrap();
     assert!(text.contains("vsock"), "{text}");
+    assert!(!text.contains("Launches "), "{text}");
 }

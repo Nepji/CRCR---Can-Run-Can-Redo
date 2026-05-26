@@ -4,45 +4,78 @@ pub mod fixes;
 
 use crate::cli::out::Out;
 use crate::error::{Error, Kind, Result, Warning};
+use crate::launch::tools;
 use crate::names::show;
+use crate::policy::unit;
+use crate::store::{grants, known};
 use crate::sys;
 use crate::texts;
 use checks::{Check, State};
 use libc::{SIGHUP, SIGINT, SIGTERM};
 use serde_json::{Value, json};
+use std::fs;
 use std::os::fd::AsFd;
 use std::path::Path;
 
 /// What the self-test does not cover.
 const REACH: &str = "covers Linux programs without allowed folders";
 
-// FOLDER limits only the note about previews, which comes with the other checks (0027b).
-pub fn run(_folder: Option<&Path>, out: &mut Out) -> Result<u8> {
+pub fn run(folder: Option<&Path>, out: &mut Out) -> Result<u8> {
+    // A broken file stops every launch, so there is nothing to test.
+    grants::load()?;
+    let mut roots = known::load()?;
+    if let Some(folder) = folder {
+        // Refuses a folder outside every sandbox with `not_in_sandbox`.
+        roots = vec![unit::find_root(folder)?.path];
+    }
     let broken = |cause: std::io::Error| {
         let args = vec![("part", "self-test".to_string())];
         Error::new(Kind::Failed, "build_failed", args).because(cause)
     };
+    let release = fs::read_to_string("/etc/os-release")
+        .or_else(|_| fs::read_to_string("/usr/lib/os-release"))
+        .unwrap_or_default();
+    let distribution = fixes::distribution(&release);
     let signals = sys::signals(&[SIGINT, SIGTERM, SIGHUP]).map_err(broken)?;
-    let tried = escape::test(signals.as_fd());
+
+    let mut all = checks::host(distribution);
+    let tried = if all.iter().any(|check| check.state == State::Blocked) {
+        Err(Error::new(Kind::Failed, "build_failed", vec![]).because("not run"))
+    } else {
+        escape::test(signals.as_fd())
+    };
+    let seen = tried.as_ref().ok();
+    if let Some(tried) = seen {
+        checks::ran(&mut all, tried);
+    }
+    let found = |name: &str| tools::find(name).is_some();
+    all.extend(checks::launched(seen, distribution, found));
+    all.extend(checks::desktop());
+    all.extend(checks::engines());
+    all.extend([checks::gpu(seen), checks::cve(), checks::previews(&roots)]);
+    all.push(line(tried));
+
     let signal = sys::next_signal(signals.as_fd()).map_err(broken)?;
-    Ok(finish(&line(tried), signal, texts::lang(), out))
+    let system = fixes::system(&release);
+    Ok(finish(&system, &all, signal, texts::lang(), out))
 }
 
-/// After a signal too the line is said: what is left and what got out must not be lost.
-fn finish(check: &Check, signal: Option<i32>, lang: texts::Lang, out: &mut Out) -> u8 {
-    let exit = report(check, lang, out);
+/// After a signal too the lines are said: what is left and what got out must not be lost.
+fn finish(
+    system: &Warning,
+    checks: &[Check],
+    signal: Option<i32>,
+    lang: texts::Lang,
+    out: &mut Out,
+) -> u8 {
+    // An interrupted self-test is no verdict.
+    let exit = report(system, checks, signal.is_none(), lang, out);
     signal.map_or(exit, |signal| (128 + signal) as u8)
 }
 
 /// The line `escape`: no proof, no claim.
 fn line(tried: Result<escape::Tried>) -> Check {
-    let mut check = Check {
-        name: "escape",
-        state: State::Blocked,
-        lost: vec![],
-        fix: vec![],
-        detail: None,
-    };
+    let mut check = Check::new("escape", State::Blocked);
     let mut notes = vec![REACH.to_string()];
     match tried {
         Err(error) => {
@@ -65,12 +98,12 @@ fn line(tried: Result<escape::Tried>) -> Check {
             ] {
                 if needed && !launch.finished {
                     unfinished = true;
-                    let why = launch.refused.as_ref().map(why).unwrap_or_default();
+                    let why = launch.refused.as_ref().map(escape::why).unwrap_or_default();
                     notes.push(format!("the run {name} did not finish{why}"));
                 }
             }
             if let Some(refused) = offline {
-                notes.push(format!("only without internet{}", why(refused)));
+                notes.push(format!("only without internet{}", escape::why(refused)));
             }
             if !escaped.is_empty() {
                 let reason = vec![("reason", escaped.join(", "))];
@@ -88,40 +121,57 @@ fn line(tried: Result<escape::Tried>) -> Check {
     check
 }
 
-fn why(refused: &Warning) -> String {
-    let reason = refused.args.iter().find(|(name, _)| *name == "reason");
-    let reason = reason.map_or_else(String::new, |(_, reason)| format!(" {reason}"));
-    format!(": {}{reason}", refused.code)
-}
-
-/// Prints the line and gives the exit code.
-fn report(check: &Check, lang: texts::Lang, out: &mut Out) -> u8 {
+/// Prints the report and gives the exit code.
+fn report(
+    system: &Warning,
+    checks: &[Check],
+    verdict: bool,
+    lang: texts::Lang,
+    out: &mut Out,
+) -> u8 {
     let text = |warning: &Warning| texts::text(lang, warning.code, &warning.args);
+    let fixed = |code: &str| texts::text(lang, code, &vec![]);
     let joined = |all: &[Warning]| all.iter().map(text).collect::<Vec<_>>().join(" ");
-    let state = match check.state {
-        State::Ok => "ok",
-        State::Warning => "warning",
-        State::Blocked => "blocked",
-    };
-    let label = texts::text(lang, &format!("check_{}", check.name), &vec![]);
-    let detail = check.detail.as_ref();
-    let shown = detail.map_or_else(String::new, |d| format!(" ({})", show(d.as_bytes())));
-    let translated = texts::text(lang, &format!("state_{state}"), &vec![]);
-    out.plain(&format!("{translated}  {label}{shown}"));
-    for warning in check.lost.iter().chain(&check.fix) {
-        out.plain(&format!("    {}", text(warning)));
+    out.plain(&text(system));
+    let mut lines: Vec<Value> = vec![];
+    for check in checks {
+        let state = match check.state {
+            State::Ok => "ok",
+            State::Warning => "warning",
+            State::Blocked => "blocked",
+        };
+        let label = fixed(&format!("check_{}", check.name));
+        let detail = check.detail.as_ref();
+        let shown = detail.map_or_else(String::new, |d| format!(" ({})", show(d.as_bytes())));
+        out.plain(&format!(
+            "{}  {label}{shown}",
+            fixed(&format!("state_{state}"))
+        ));
+        for warning in check.lost.iter().chain(&check.fix) {
+            out.plain(&format!("    {}", text(warning)));
+        }
+        let lost = joined(&check.lost);
+        let fix = (!check.fix.is_empty()).then(|| joined(&check.fix));
+        lines.push(json!({
+            "name": check.name,
+            "state": state,
+            "text": if lost.is_empty() { label } else { lost },
+            "fix": fix,
+            "cause": detail,
+        }));
     }
-    let lost = joined(&check.lost);
-    let fix = (!check.fix.is_empty()).then(|| joined(&check.fix));
-    let line: Value = json!({
-        "name": check.name,
-        "state": state,
-        "text": if lost.is_empty() { label } else { lost },
-        "fix": fix,
-        "cause": detail,
-    });
-    out.result("doctor", json!({ "checks": [line] }));
-    if check.state == State::Blocked { 4 } else { 0 }
+    let blocked = checks.iter().any(|check| check.state == State::Blocked);
+    if verdict {
+        out.plain(&fixed(if blocked {
+            "doctor_blocked"
+        } else {
+            "doctor_works"
+        }));
+    }
+    out.plain(&fixed("honest"));
+    let system = json!({ "code": system.code, "text": text(system) });
+    out.result("doctor", json!({ "system": system, "checks": lines }));
+    if blocked { 4 } else { 0 }
 }
 
 #[cfg(test)]

@@ -120,6 +120,13 @@ fn failed(cause: impl ToString) -> Error {
     Error::new(Kind::Failed, "build_failed", args).because(cause.to_string())
 }
 
+/// `: code reason` of a refusal, for a note.
+pub fn why(refused: &Warning) -> String {
+    let reason = refused.args.iter().find(|(name, _)| *name == "reason");
+    let reason = reason.map_or_else(String::new, |(_, reason)| format!(" {reason}"));
+    format!(": {}{reason}", refused.code)
+}
+
 pub fn cause(error: Error) -> String {
     error.detail.unwrap_or_else(|| error.code.into())
 }
