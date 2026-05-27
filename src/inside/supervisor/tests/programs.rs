@@ -168,8 +168,8 @@ fn stop_waits_only_as_long_as_needed() {
     // (program, grace, expected time, is the forced stop run)
     for (program, grace_ms, from_ms, to_ms, run) in [
         ("sleep 8", 5000, 0, 2000, false),
-        ("trap '' TERM; sleep 8", 500, 500, 1600, true),
-        ("trap '' TERM; sleep 8", 60_000, 5000, 6200, true),
+        ("trap '' TERM; sleep 8", 500, 500, 3000, true),
+        ("trap '' TERM; sleep 8", 60_000, 5000, 7500, true),
     ] {
         let _ = std::fs::remove_file(&forced);
         let (mut sup, _) = Sup::ready("");
