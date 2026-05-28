@@ -68,6 +68,19 @@ fn hostile_packets() {
 }
 
 #[test]
+fn a_join_says_whether_it_needs_a_window() {
+    let join = |end: &str| {
+        let fields =
+            r#""program":"p","argv":[],"cwd":"/","engine":"wine","limits":[],"access":null"#;
+        format!(r#".{{"v":1,"msg":{{"type":"join",{fields}{end}}}}}"#)
+    };
+    let (a, b) = pair();
+    raw(&a, join(r#","window":false"#).as_bytes(), &[]);
+    assert!(receive::<FromClient>(b.as_fd(), MAX_PACKET).is_ok());
+    refused::<FromClient>(MAX_PACKET, &[join("").as_bytes()], false);
+}
+
+#[test]
 fn limits_of_the_reader() {
     type S = FromSupervisor;
     // Valid content, but split.

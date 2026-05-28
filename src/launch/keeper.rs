@@ -3,7 +3,6 @@ use super::args::{self, Given};
 use super::plan::{self, Request};
 use super::protocol::{FromKeeper, MAX_PACKET, Note, Tools, receive, send};
 use super::{copies, network, sound, stage, tools, wayland};
-use crate::engines;
 use crate::error::{Args, Error, Kind, Result, Warning};
 use crate::names::{decode, encode, encode_path};
 use crate::policy::forbidden::io_failed;
@@ -311,7 +310,7 @@ fn build(cancel: &Cancel<'_>) -> Result<(Keeper, Program, Result<()>)> {
         let folder: PathBuf = folder.components().collect();
         Some(network::prepare(&encode_path(&folder))?)
     };
-    let windowed = parts.needs_display || engines::needs_window(&plan.engine, request.program());
+    let windowed = client::needs_window(&plan, &parts);
     let (display, no_display) = wayland::connect(dir.as_fd(), &id, windowed)?;
     // A viewer is never heard, so no sound server is started for it.
     let sound = (!viewer).then(|| sound::start(dir.as_fd(), &path, &checked));
@@ -332,6 +331,7 @@ fn build(cancel: &Cancel<'_>) -> Result<(Keeper, Program, Result<()>)> {
     if let Some(network) = &mut network {
         warnings.append(&mut network.warnings);
     }
+    let no_window = no_display.as_ref().map(wayland::joiner_refusal);
     warnings.extend(no_display);
     if let Some(Err(reason)) = &sound {
         warnings.push(Warning {
@@ -365,6 +365,7 @@ fn build(cancel: &Cancel<'_>) -> Result<(Keeper, Program, Result<()>)> {
         sandbox, place, unit, env, warnings, parts.stop, running, lock,
     );
     keeper.xwayland = xwayland;
+    keeper.no_window = no_window;
     Ok((keeper, program, ready))
 }
 

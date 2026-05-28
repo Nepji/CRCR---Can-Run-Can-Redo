@@ -2,7 +2,7 @@
 use super::chain::build_failed;
 use super::serve::{Known, Program};
 use super::{SOCKET, VERSION, busy, poll_until};
-use crate::engines::Parts;
+use crate::engines::{self, Parts};
 use crate::error::{Error, Kind, Result, Warning};
 use crate::launch::plan::{Plan, engine_name};
 use crate::launch::protocol::{FromClient, FromKeeper, MAX_MESSAGE, Note, receive, send};
@@ -88,7 +88,7 @@ pub(super) fn overlays(bwrap: &Path, limit: Duration) -> Result<()> {
 }
 
 /// What a program needs and expects of the sandbox; the keeper compares it with its own.
-pub fn join(plan: &Plan, parts: &Parts) -> FromClient {
+pub fn join(plan: &Plan, parts: &Parts, desktop: bool) -> FromClient {
     let mut limits: Vec<String> = (plan.unit.limits.iter())
         .map(|active| limit_name(active.limit).into())
         .collect();
@@ -102,7 +102,13 @@ pub fn join(plan: &Plan, parts: &Parts) -> FromClient {
         engine: engine_name(&plan.engine.engine),
         limits,
         access: plan.access(),
+        window: desktop && needs_window(plan, parts),
     }
+}
+
+/// Of a first start and of a join alike.
+pub(super) fn needs_window(plan: &Plan, parts: &Parts) -> bool {
+    parts.needs_display || engines::needs_window(&plan.engine, plan.request.program())
 }
 
 pub(super) fn describe(plan: &Plan, parts: &Parts, files: Vec<OwnedFd>) -> (Known, Program) {
@@ -113,7 +119,8 @@ pub(super) fn describe(plan: &Plan, parts: &Parts, files: Vec<OwnedFd>) -> (Know
         engine,
         limits,
         access,
-    } = join(plan, parts)
+        window: _,
+    } = join(plan, parts, false)
     else {
         unreachable!()
     };

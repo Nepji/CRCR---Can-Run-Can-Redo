@@ -88,13 +88,42 @@ fn a_program_on_drive_c_joins_by_its_windows_path() {
     };
     let FromClient::Join {
         program, argv, cwd, ..
-    } = join(&plan, &parts)
+    } = join(&plan, &parts, false)
     else {
         panic!()
     };
     assert_eq!(program, r"C:\x y\%FF.exe");
     assert_eq!(argv, [r"C:\x y\%FF.exe", "-x"]);
     assert_eq!(cwd, "/sandbox/a/d e");
+}
+
+#[test]
+fn a_window_is_asked_for_from_a_desktop_only() {
+    use crate::engines::Engine;
+    use crate::launch::plan::tests::{NO, engine, games, planned};
+    let window = |plan: &Plan, parts: &Parts, desktop| match join(plan, parts, desktop) {
+        FromClient::Join { window, .. } => window,
+        other => panic!("{other:?}"),
+    };
+    let tmp = Tmp::new("launch-client", "window");
+    mark(&tmp, 2);
+    let exe = planned_on_c(&tmp, "a", b"C:\\x.exe").unwrap();
+    let none = Parts::default();
+    assert!(window(&exe, &none, true));
+    assert!(!window(&exe, &none, false));
+    let other = Tmp::new("launch-client", "window-native");
+    let native = planned(
+        games(&other, &[(".", NO)]),
+        ".",
+        &[],
+        engine(Engine::Native, ""),
+    );
+    assert!(!window(&native, &none, true));
+    let needs = Parts {
+        needs_display: true,
+        ..Parts::default()
+    };
+    assert!(window(&native, &needs, true));
 }
 
 #[test]

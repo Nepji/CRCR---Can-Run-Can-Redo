@@ -92,6 +92,8 @@ pub(super) struct Keeper {
     env: Vec<(String, String)>,
     /// Arguments of the private Xwayland.
     pub(super) xwayland: Option<Vec<String>>,
+    /// What a program that needs a window is told.
+    pub(super) no_window: Option<Error>,
     warnings: Vec<Warning>,
     stop_argv: Vec<String>,
     running: Option<Lock>,
@@ -143,6 +145,7 @@ impl Keeper {
             unit,
             env,
             xwayland: None,
+            no_window: None,
             warnings,
             stop_argv,
             running: Some(running),

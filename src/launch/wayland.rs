@@ -80,30 +80,52 @@ struct Session {
     x11: bool,
 }
 
+impl Session {
+    fn load() -> Session {
+        let var = |name| std::env::var_os(name).filter(|value| !value.is_empty());
+        Session {
+            wayland: var("WAYLAND_DISPLAY"),
+            runtime: var("XDG_RUNTIME_DIR").map(PathBuf::from),
+            // Never used itself: X11 cannot be isolated.
+            x11: var("DISPLAY").is_some(),
+        }
+    }
+
+    fn any(&self) -> bool {
+        self.wayland.is_some() || self.x11
+    }
+}
+
+/// Whether the caller comes from a desktop.
+pub fn desktop() -> bool {
+    Session::load().any()
+}
+
 /// `dir`: the runtime folder of the unit `id`. Err: a context that failed, or, if the engine needs a
 /// display, the warning about having none. Without any session there is no warning, so no error either.
 pub fn connect(dir: BorrowedFd<'_>, id: &str, needs_display: bool) -> Result<Found> {
-    let var = |name| std::env::var_os(name).filter(|value| !value.is_empty());
-    let session = Session {
-        wayland: var("WAYLAND_DISPLAY"),
-        runtime: var("XDG_RUNTIME_DIR").map(PathBuf::from),
-        // Never used itself: X11 cannot be isolated.
-        x11: var("DISPLAY").is_some(),
-    };
-    needed(connect_in(&session, dir, id)?, needs_display)
+    needed(connect_in(&Session::load(), dir, id)?, needs_display)
 }
 
 fn needed(found: Found, needs_display: bool) -> Result<Found> {
     match found {
-        (None, Some(why)) if needs_display => {
-            let code = match why.code {
-                "x11_no_window" => "x11_only",
-                code => code,
-            };
-            Err(Error::new(Kind::Refused, code, why.args))
-        }
+        (None, Some(why)) if needs_display => Err(refusal(&why)),
         found => Ok(found),
     }
+}
+
+/// What a program that needs a window is told where `why` there is none.
+fn refusal(why: &Warning) -> Error {
+    let code = match why.code {
+        "x11_no_window" => "x11_only",
+        code => code,
+    };
+    Error::new(Kind::Refused, code, why.args.clone())
+}
+
+/// `refusal` for a program that would join: not its desktop is the reason.
+pub fn joiner_refusal(why: &Warning) -> Error {
+    refusal(why).because("the sandbox is already running without a display")
 }
 
 fn nothing(code: &'static str, args: Args) -> Result<Found> {
@@ -112,7 +134,7 @@ fn nothing(code: &'static str, args: Args) -> Result<Found> {
 
 fn connect_in(session: &Session, dir: BorrowedFd<'_>, id: &str) -> Result<Found> {
     let until = Instant::now() + LIMIT;
-    if session.wayland.is_none() && !session.x11 {
+    if !session.any() {
         return Ok((None, None));
     }
     // The default name only tells X11 from a start over ssh, which must not open windows on the desktop.

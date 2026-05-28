@@ -95,6 +95,40 @@ fn an_engine_that_needs_a_display_is_refused() {
 }
 
 #[test]
+fn a_joiner_is_told_what_the_first_start_was() {
+    for (code, refused) in [
+        ("x11_no_window", "x11_only"),
+        ("wayland_open", "wayland_open"),
+        ("wayland_failed", "wayland_failed"),
+    ] {
+        let args = vec![("name", "n".to_string()), ("reason", "r".to_string())];
+        let why = Warning { code, args };
+        let error = joiner_refusal(&why);
+        assert_eq!((error.kind, error.code), (Kind::Refused, refused));
+        assert_eq!(error.args, why.args);
+        let cause = "the sandbox is already running without a display";
+        assert_eq!(error.detail.as_deref(), Some(cause));
+    }
+}
+
+#[test]
+fn any_variable_makes_a_desktop() {
+    for (wayland, x11, any) in [
+        (None, false, false),
+        (Some("w"), false, true),
+        (None, true, true),
+        (Some("w"), true, true),
+    ] {
+        let session = Session {
+            wayland: wayland.map(OsString::from),
+            runtime: None,
+            x11,
+        };
+        assert_eq!(session.any(), any, "{wayland:?} {x11}");
+    }
+}
+
+#[test]
 fn the_gate_decides_without_a_context() {
     let cases = [
         (&["wl_shm", "wp_viewporter"][..], "shown"),

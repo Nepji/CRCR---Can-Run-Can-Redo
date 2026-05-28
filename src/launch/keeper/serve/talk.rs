@@ -16,6 +16,7 @@ impl Keeper {
                 engine,
                 limits,
                 access,
+                window,
             } if client.job.is_none() && matches!(files.len(), 3 | 4) => {
                 let unit = &self.unit;
                 // Nobody joins a disposable run: what it does would be lost without a word.
@@ -37,6 +38,8 @@ impl Keeper {
                 } else if !same {
                     let args = vec![("program", program.name)];
                     Error::new(Kind::Refused, "differs", args)
+                } else if let Some(error) = self.no_window.as_ref().filter(|_| window) {
+                    error.clone()
                 } else {
                     return self.start(client, program);
                 };

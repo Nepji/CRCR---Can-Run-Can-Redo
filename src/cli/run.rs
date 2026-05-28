@@ -8,6 +8,7 @@ use crate::launch::io::{self, Io};
 use crate::launch::keeper::{self, client, poll_until};
 use crate::launch::plan::{self, Plan, Request};
 use crate::launch::protocol::{FromClient, FromKeeper, MAX_PACKET, receive, send};
+use crate::launch::wayland;
 use crate::names::encode_path;
 use crate::policy::forbidden::{typed, unresolved};
 use crate::policy::unit::find_root;
@@ -82,7 +83,7 @@ pub(super) fn start(plan: Plan, runtime: OwnedFd, lock: Lock, out: &mut Out) -> 
         client::find(runtime.as_fd(), &plan.unit.id, &plan.root.path)?
     };
     let (channel, lock) = if let Some(channel) = found {
-        let join = client::join(&plan, &plan.parts(false)?);
+        let join = client::join(&plan, &plan.parts(false)?, wayland::desktop());
         send(channel.as_fd(), &join, &files)?;
         (channel, Some(lock))
     } else {

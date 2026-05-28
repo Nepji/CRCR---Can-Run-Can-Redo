@@ -157,6 +157,8 @@ pub enum FromClient {
         limits: Vec<String>,
         #[serde(deserialize_with = "Option::deserialize")]
         access: Option<Access>,
+        /// Needs a window and comes from a desktop.
+        window: bool,
     },
     Signal {
         signal: i32,

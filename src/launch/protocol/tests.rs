@@ -163,8 +163,9 @@ fn golden_text() {
                 mode: s("ro"),
                 inside: s("/i"),
             }),
+            window: true,
         },
-        r#"{"type":"join","program":"p","argv":[],"cwd":"/","engine":"wine","limits":[],"access":{"path":"/a","mode":"ro","inside":"/i"}}"#,
+        r#"{"type":"join","program":"p","argv":[],"cwd":"/","engine":"wine","limits":[],"access":{"path":"/a","mode":"ro","inside":"/i"},"window":true}"#,
     );
     golden(
         FromClient::Signal { signal: 2 },

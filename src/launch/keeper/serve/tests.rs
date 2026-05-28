@@ -145,7 +145,16 @@ fn join() -> FromClient {
         engine: "native".into(),
         limits: vec!["no-net".into()],
         access: None,
+        window: false,
     }
+}
+
+fn windowed() -> FromClient {
+    let mut message = join();
+    if let FromClient::Join { window, .. } = &mut message {
+        *window = true;
+    }
+    message
 }
 
 /// A join takes three descriptors.
@@ -406,6 +415,54 @@ fn only_the_same_sandbox_can_be_joined() {
     world.turn();
     assert_eq!(refusal(&client), "busy");
     assert_eq!(heard::<ToSupervisor>(&world.inside), None);
+}
+
+#[test]
+fn a_sandbox_without_a_display_refuses_a_window() {
+    let mut world = World::new("window");
+    // With a display nobody is refused.
+    let client = world.client();
+    say(&client, &windowed());
+    world.turn();
+    let start = heard(&world.inside);
+    assert!(matches!(start, Some(ToSupervisor::Start { job: 1, .. })));
+
+    let why = Error::new(Kind::Refused, "wayland_open", vec![("name", "n".into())]);
+    world.keeper.no_window = Some(why.because("cause"));
+    let client = world.client();
+    say(&client, &windowed());
+    world.turn();
+    let Some(FromKeeper::Refused { note, exit }) = heard(&client) else {
+        panic!("not refused");
+    };
+    assert_eq!((note.code.as_str(), exit), ("wayland_open", 125));
+    assert_eq!(
+        (note.args["name"].as_str(), note.args["detail"].as_str()),
+        ("n", "cause")
+    );
+    assert_eq!(heard::<ToSupervisor>(&world.inside), None);
+    assert_eq!((world.keeper.jobs.len(), world.keeper.stop), (1, None));
+
+    let client = world.client();
+    say(&client, &join());
+    world.turn();
+    let start = heard(&world.inside);
+    assert!(matches!(start, Some(ToSupervisor::Start { job: 2, .. })));
+
+    // Another sandbox, or an ending one, says so first.
+    let mut other = windowed();
+    if let FromClient::Join { engine, .. } = &mut other {
+        *engine = "wine".into();
+    }
+    let client = world.client();
+    say(&client, &other);
+    world.turn();
+    assert_eq!(refusal(&client), "differs");
+    world.keeper.stop = Some(0);
+    let client = world.client();
+    say(&client, &windowed());
+    world.turn();
+    assert_eq!(refusal(&client), "busy");
 }
 
 #[test]
