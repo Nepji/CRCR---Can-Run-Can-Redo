@@ -77,6 +77,9 @@ fn main() -> ExitCode {
     let euid = rustix::process::geteuid().as_raw();
     let done = args::parse(args).and_then(|cli| {
         not_root(euid, &cli.command)?;
+        if changes_or_starts(&cli.command) {
+            policy::forbidden::own_place()?;
+        }
         dispatch(cli.command, lang, &mut out)
     });
     ExitCode::from(done.unwrap_or_else(|error| {
@@ -101,6 +104,23 @@ fn not_root(euid: u32, command: &Command) -> Result<()> {
         return Err(Error::new(Kind::Refused, "as_root", vec![]));
     }
     Ok(())
+}
+
+/// ADR-0002 3.2: the commands that also work for a copy that programs of a sandbox can change.
+fn changes_or_starts(command: &Command) -> bool {
+    !matches!(
+        command,
+        Command::Help(_)
+            | Command::Version
+            | Command::Status { .. }
+            | Command::Stop { .. }
+            | Command::Doctor { .. }
+            // Internal: the client was checked, and inside the path means nothing.
+            | Command::Keeper
+            | Command::Stage { .. }
+            | Command::Inside { .. }
+            | Command::Probe
+    )
 }
 
 fn dispatch(command: Command, lang: texts::Lang, out: &mut Out) -> Result<u8> {
@@ -203,6 +223,44 @@ mod tests {
         ];
         for command in &exempt {
             assert_eq!(not_root(0, command), Ok(()), "{command:?}");
+        }
+    }
+
+    #[test]
+    fn own_place_is_asked_before_changes_and_launches() {
+        let checked = [
+            "init f",
+            "tag f no-net",
+            "tag --define n no-net",
+            "tag --undefine n",
+            "untag f no-net",
+            "allow f p",
+            "engine f wine",
+            "engine --list",
+            "run f",
+            "run --plan f",
+            "run --from-handler f",
+            "open f",
+            "take-out f --to t",
+            "move-tags a b",
+            "move-tags --copied r",
+            "doctor --exe-handler on",
+        ];
+        let free = [
+            "--help",
+            "--version",
+            "status",
+            "stop f",
+            "doctor",
+            "doctor f",
+            "__keeper",
+        ];
+        for (lines, expected) in [(&checked[..], true), (&free[..], false)] {
+            for line in lines {
+                let words = line.split(' ').map(OsString::from).collect();
+                let command = args::parse(words).expect(line).command;
+                assert_eq!(changes_or_starts(&command), expected, "{line}");
+            }
         }
     }
 }

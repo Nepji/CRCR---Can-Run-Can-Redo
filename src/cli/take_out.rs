@@ -295,6 +295,12 @@ pub fn run(files: &[PathBuf], to: &Path, from: &Source, out: &mut Out) -> Result
         }
         // The parser gives at least one file, so there is a root.
         let real = real.ok_or_else(|| io_failed(to, "no file was named"))?;
+        for (item, root) in items
+            .iter()
+            .flat_map(|item| roots.iter().map(move |r| (item, r)))
+        {
+            forbidden::check_new(&real.join(&item.name), root)?;
+        }
         let dir = open_dest(&real)?;
         Ok((real, dir))
     };

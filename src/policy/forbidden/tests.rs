@@ -8,6 +8,7 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 mod links;
+mod own;
 mod places;
 mod sandboxed;
 
@@ -118,6 +119,7 @@ fn rule_of(reason: &str) -> char {
         ("it is a system folder, or contains one: /", '4'),
         ("it is neither a file nor a folder", '5'),
         ("this computer starts programs from there: /", '6'),
+        ("crcr itself lies there: /", '7'),
     ]
     .iter()
     .find(|(start, _)| reason.starts_with(start))

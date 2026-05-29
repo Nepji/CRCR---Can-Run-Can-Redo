@@ -31,6 +31,7 @@ mod sandbox {
         mod doctor;
         mod kernel;
         mod network;
+        mod own_place;
         mod pins;
         mod sound;
         mod take_out;

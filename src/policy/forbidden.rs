@@ -8,7 +8,9 @@ use std::io::ErrorKind;
 use std::ops::RangeInclusive;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
+mod own;
 mod resolve;
+pub use own::{check_new, check_own, own_place};
 use resolve::{endless, follow, gone, new_folder, user_dirs};
 pub(crate) use resolve::{io_failed, read_small, typed, unresolved};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,6 +38,8 @@ pub(crate) struct Host {
     pub(crate) path: Option<OsString>,
     /// The known sandboxes.
     pub(crate) roots: Vec<PathBuf>,
+    /// The places of the running `crcr` (rule 7).
+    pub(crate) own: Vec<PathBuf>,
 }
 
 impl Host {
@@ -47,6 +51,8 @@ impl Host {
             data: var("XDG_DATA_HOME").map(PathBuf::from),
             path: var("PATH"),
             roots: if roots { known::load()? } else { vec![] },
+            // Empty for `find_root`: `status` and `stop` work for a copy inside a sandbox.
+            own: if roots { own::own()? } else { vec![] },
         })
     }
 }
@@ -82,7 +88,8 @@ struct Place {
 
 impl Place {
     fn reason(&self, target: &Path, kind: Type, purpose: Purpose) -> Option<&'static str> {
-        let around = self.path.starts_with(target);
+        // Rule 7: a folder around the tool may be read or filled, not changed by programs.
+        let around = self.path.starts_with(target) && (self.rule != 7 || starts_programs(purpose));
         let inside = target.strip_prefix(&self.path).ok();
         let closed = inside.is_some_and(|rest| match self.scope {
             Scope::All => true,
@@ -100,6 +107,7 @@ impl Place {
             2 => "it belongs to a sandbox",
             3 => "it is a hidden entry of your home folder, or contains one",
             4 => "it is a system folder, or contains one",
+            7 => "crcr itself lies there",
             _ => "this computer starts programs from there",
         })
     }
@@ -203,7 +211,7 @@ fn verdict(target: &Path, kind: Type, purpose: Purpose, places: &[Place]) -> Opt
         })
     };
     let odd = || (kind == Type::Other).then(|| "it is neither a file nor a folder".into());
-    hit(1..=4).or_else(odd).or_else(|| hit(6..=6))
+    hit(1..=4).or_else(odd).or_else(|| hit(6..=7))
 }
 
 /// The places that need no look at the disk.
@@ -225,6 +233,9 @@ fn fixed(host: &Host, home: &Path, purpose: Purpose) -> Vec<Place> {
     add(4, Scope::Run, "/run".into());
     add(4, Scope::Temp, "/tmp".into());
     add(4, Scope::Temp, "/var/tmp".into());
+    for path in &host.own {
+        add(7, Scope::All, path.clone());
+    }
     if starts_programs(purpose) {
         add(6, Scope::All, home.join("bin"));
         // An empty or relative part means another folder at each call.

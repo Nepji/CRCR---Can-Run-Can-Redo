@@ -77,6 +77,7 @@
   "wayland_failed": "This desktop's display could not be used: {reason}. This sandbox gets no windows. Programs that need a window will not work. End the sandbox with crcr stop if it is running, then start again from the desktop.",
   "too_many_folders": "'{root}' has too many folders with tags: {n}, and this system allows {max}. Nothing was changed or started. Move some of them into another sandbox.",
   "out_partial": "Stopped at '{file}': {reason}. Already copied and kept: {files}. These files are still untrusted.",
+  "own_place": "crcr lies in '{path}', where programs in the sandbox '{folder}' can change it. Unpack crcr again from a trusted copy into another folder.",
   "as_root": "crcr does not run as root. Start it as an ordinary user.",
   "not_found": "'{path}' does not exist.",
   "not_a_file": "'{path}' is not an ordinary file.",

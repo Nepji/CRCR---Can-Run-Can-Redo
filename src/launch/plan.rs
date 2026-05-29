@@ -119,6 +119,8 @@ pub fn make_in(request: Request, root: Root, grants: &[Grant]) -> Result<Plan> {
         // Its rules are others, and `root` is not its folder.
         return make(request);
     }
+    // Not part of `find_root`: the sandbox may have been moved into the tool's own place.
+    forbidden::check_own(&root.path)?;
     decide(request, root, grants, forbidden::check, engines::choose)
 }
 
