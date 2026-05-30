@@ -290,3 +290,21 @@ fn the_runtime_folder_is_private() {
     assert!(!private(Some(own.clone())));
     fs::remove_dir(&own).unwrap();
 }
+
+#[test]
+fn the_double_click_line() {
+    use crate::cli::handler::State as Found;
+    for (found, state, code) in [
+        (Found::Off, State::Ok, "handler_is_off"),
+        (Found::On, State::Ok, "handler_is_on"),
+        (Found::NotFirst("a/b"), State::Warning, "handler_not_first"),
+        (Found::Gone("/g".into()), State::Warning, "handler_dead"),
+        (Found::NoGui("/g".into()), State::Warning, "handler_no_gui"),
+    ] {
+        let check = super::handler::line(found);
+        assert_eq!((check.name, check.state), ("handler", state));
+        assert_eq!(check.lost[0].code, code);
+        let said = crate::texts::text(crate::texts::Lang::Uk, code, &check.lost[0].args);
+        assert!(!said.contains('{'), "{said}");
+    }
+}

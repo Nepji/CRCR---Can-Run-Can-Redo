@@ -6,6 +6,7 @@ mod sandbox {
         mod cleanup;
         mod display;
         mod doctor;
+        mod handler;
         mod join;
         mod once;
         mod open;

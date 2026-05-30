@@ -63,7 +63,11 @@ The internet works as usual in a `--once` run, so a program can still send data 
 `crcr doctor` checks each part of the system that a launch needs, says how to fix what is missing, and then tries to get out
 of a throwaway test sandbox. It changes nothing on the system. Its limits: Wine, Proton and Xwayland are found but not started,
 the self-test covers Linux programs without allowed folders, and it does not show that the internet or sound really work.
-`doctor --exe-handler` (opening `.exe` files by double click) is listed in the help but not built yet.
+
+`crcr doctor --exe-handler on` sends a double click on a Windows file (`.exe`, `.msi`, `.bat`, `.lnk`, `.url`) in a
+sandbox through `crcr`; files outside a sandbox open with the program chosen before, and `off` takes the change back
+(run it before you remove `crcr`). Starting such a file from a terminal, a menu, "Open with" or another program still
+bypasses the sandbox, and a real double click has not been tested.
 
 Messages are in English or Ukrainian (`CRCR_LANG=en` or `uk`). Help for one command: `crcr COMMAND --help`.
 

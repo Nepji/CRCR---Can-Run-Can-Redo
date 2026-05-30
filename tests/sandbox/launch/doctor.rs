@@ -41,7 +41,7 @@ fn nothing_left(world: &World) {
     assert!(left.is_empty(), "{left:?}");
 }
 
-const ORDER: [&str; 20] = [
+const ORDER: [&str; 21] = [
     "cpu",
     "flatpak",
     "runtime",
@@ -62,6 +62,7 @@ const ORDER: [&str; 20] = [
     "gpu",
     "cve",
     "previews",
+    "handler",
 ];
 
 #[test]
@@ -110,6 +111,8 @@ fn without_a_display_and_with_a_folder() {
     assert_eq!(names(&checks), shown);
     assert_eq!(of(&checks, "wayland")["state"], "warning");
     assert_eq!(of(&checks, "previews")["state"], "warning");
+    // Never switched on in this home.
+    assert_eq!(of(&checks, "handler")["state"], "ok");
 
     let run = world.run(&["doctor"]);
     assert_eq!(run.code(), 0, "{}{}", run.out, run.err);

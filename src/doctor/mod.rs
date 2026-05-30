@@ -53,6 +53,7 @@ pub fn run(folder: Option<&Path>, out: &mut Out) -> Result<u8> {
     all.extend(checks::desktop());
     all.extend(checks::engines());
     all.extend([checks::gpu(seen), checks::cve(), checks::previews(&roots)]);
+    all.push(checks::handler());
     all.push(line(tried));
 
     let signal = sys::next_signal(signals.as_fd()).map_err(broken)?;

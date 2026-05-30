@@ -15,9 +15,11 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 mod desktop;
+mod handler;
 mod players;
 
 pub use desktop::desktop;
+pub use handler::handler;
 pub use players::engines;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

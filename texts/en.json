@@ -105,8 +105,16 @@
   "move_yes": "This question needs a terminal. Check the list and repeat with --yes.",
   "stop_done": "Stopped: '{folder}'.",
   "stop_nothing": "Nothing is running in '{folder}'.",
-  "handler_on": "Double-clicked .exe files now open through crcr.",
-  "handler_off": "Double-clicked .exe files open as before.",
+  "handler_on": "Double-clicked Windows files (.exe, .msi, .bat, .lnk, .url) in a sandbox now open through crcr. Outside a sandbox they open with: {previous}. Starting them from a terminal, a menu, \"Open with\" or another program still bypasses the sandbox. Before you remove crcr, run: crcr doctor --exe-handler off",
+  "handler_off": "Double-clicked Windows files open as before, without crcr.",
+  "handler_no_previous": "No program was chosen for {kind} files: outside a sandbox, crcr will only say that such a file is not in a sandbox. To change that, choose a program for them in the settings of the desktop and then run: crcr doctor --exe-handler on",
+  "handler_replaced": "The double click belonged to another copy of crcr before: {path}.",
+  "handler_not_first": "crcr does not come first for {type}: such files start without a sandbox. To open them through crcr run: crcr doctor --exe-handler on. To finish switching it off: crcr doctor --exe-handler off",
+  "check_handler": "Double click on Windows files",
+  "handler_is_off": "Not handled by crcr. To switch it on: crcr doctor --exe-handler on",
+  "handler_is_on": "Handled by crcr.",
+  "handler_dead": "The double click on Windows files points to a file or a copy of crcr that is gone: {path}. Run: crcr doctor --exe-handler on. Or switch it off: crcr doctor --exe-handler off",
+  "handler_no_gui": "The window of crcr is missing: {path}. A double click on a Windows file in a sandbox shows nothing. Restore it, or run: crcr doctor --exe-handler off",
   "label_file": "File",
   "label_sandbox": "Sandbox",
   "label_folder": "Folder",
@@ -201,5 +209,5 @@
   "help_status": "Usage: crcr status [FOLDER]\n\nShows sandboxes, their folders, limits, access, engine and running programs.",
   "help_stop": "Usage: crcr stop FOLDER [--all] [--now]\n\nStops the programs of FOLDER, with --all those of the whole sandbox. --now does not wait for them to save.",
   "help_move_tags": "Usage: crcr move-tags OLD NEW\n       crcr move-tags --copied ROOT [--yes]\n\nGives the tags of a renamed folder OLD to the folder NEW. --copied repairs a whole sandbox that was copied, or a system that was rolled back: check the list before you agree. Access outside is not carried over.",
-  "help_doctor": "Usage: crcr doctor [FOLDER]\n       crcr doctor --exe-handler on\n       crcr doctor --exe-handler off\n\nChecks whether this system can isolate programs, and changes nothing. --exe-handler sets whether a double click on an .exe file opens it through crcr."
+  "help_doctor": "Usage: crcr doctor [FOLDER]\n       crcr doctor --exe-handler on\n       crcr doctor --exe-handler off\n\nChecks whether this system can isolate programs, and changes nothing. --exe-handler sets whether a double click on a Windows file (.exe, .msi, .bat, .lnk, .url) in a sandbox opens it through crcr. Other ways to start it are not changed."
 }

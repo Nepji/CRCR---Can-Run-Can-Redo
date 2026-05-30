@@ -12,12 +12,12 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 /// A place on the walk; `true` for a link.
-pub(super) type Passed = Vec<(PathBuf, bool)>;
+pub(crate) type Passed = Vec<(PathBuf, bool)>;
 
 /// Resolves as far as the disk allows and keeps the rest of the text; dangling links count too.
 /// `None` if the path leads nowhere. Also the real location of every link passed (`true`)
 /// and every folder reached by `..` (`false`), in the order of the walk.
-pub(super) fn follow(path: &Path) -> Result<(Option<PathBuf>, Passed)> {
+pub(crate) fn follow(path: &Path) -> Result<(Option<PathBuf>, Passed)> {
     let parts = |path: &Path| -> Vec<OsString> { path.iter().rev().map(OsString::from).collect() };
     let mut left = parts(path);
     let mut done = PathBuf::from("/");

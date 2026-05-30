@@ -24,6 +24,7 @@ mod cli {
 mod store {
     pub mod atomic;
     pub mod grants;
+    pub mod handler;
     pub mod identity;
     pub mod known;
     pub mod lock;

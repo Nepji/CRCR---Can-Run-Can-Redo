@@ -11,8 +11,8 @@ use std::path::{Path, PathBuf};
 mod own;
 mod resolve;
 pub use own::{check_new, check_own, own_place};
-use resolve::{endless, follow, gone, new_folder, user_dirs};
-pub(crate) use resolve::{io_failed, read_small, typed, unresolved};
+use resolve::{endless, new_folder, user_dirs};
+pub(crate) use resolve::{follow, gone, io_failed, read_small, typed, unresolved};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Purpose {
     Read,
