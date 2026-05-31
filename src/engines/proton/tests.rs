@@ -39,7 +39,7 @@ fn what_proton_gets() {
         let server = "/proton/files/bin/wineserver";
         let stop = ["/usr/bin/env", "WINEPREFIX=/prefix/pfx", server, "-k"];
         assert_eq!(made.stop, stop);
-        assert!(made.mounts.is_empty() && made.needs_xwayland);
+        assert!(made.needs_xwayland);
     }
     for file in ["/sandbox/a\"b.exe", "C:\\a\"b.exe"] {
         let refused = parts(Path::new(file), &game, &[]).unwrap_err();

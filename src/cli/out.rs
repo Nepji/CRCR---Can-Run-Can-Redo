@@ -237,7 +237,10 @@ mod tests {
     #[test]
     fn detail_is_escaped() {
         let (mut new, _, err) = kept(false);
-        new.refused(&Error::not_built().because("a\x1b"), 5);
+        new.refused(
+            &Error::new(Kind::Failed, "not_built", vec![]).because("a\x1b"),
+            5,
+        );
         assert!(err.take().ends_with(" (a\\x1b)\n"));
     }
 

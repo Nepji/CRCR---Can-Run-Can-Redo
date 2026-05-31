@@ -1,4 +1,3 @@
-#![allow(dead_code)] // until task 0031
 mod error;
 mod names;
 mod safe_fs;

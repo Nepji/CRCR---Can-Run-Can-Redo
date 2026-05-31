@@ -37,10 +37,6 @@ impl Error {
             ..self
         }
     }
-    /// Code `not_built`, kind `Failed`: the body of every stub.
-    pub fn not_built() -> Self {
-        Error::new(Kind::Failed, "not_built", vec![])
-    }
     /// 2, 3, 4, 5 by kind; 125 for all of them if `launch` (`run`, `open`, `--plan` included).
     pub fn exit(&self, launch: bool) -> u8 {
         if launch {
@@ -75,7 +71,7 @@ mod tests {
 
     #[test]
     fn not_built_and_because() {
-        let error = Error::not_built();
+        let error = Error::new(Kind::Failed, "not_built", vec![]);
         assert_eq!(error.code, "not_built");
         assert_eq!((error.exit(false), error.exit(true)), (5, 125));
         assert_eq!(error.detail, None);

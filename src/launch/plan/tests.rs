@@ -382,7 +382,7 @@ fn a_viewer_is_what_args_say() {
     let parts = plan.parts(true).unwrap();
     assert_eq!(parts.argv, plan.request.args);
     assert!(parts.needs_display && !parts.needs_xwayland);
-    assert!(parts.env.is_empty() && parts.stop.is_empty() && parts.mounts.is_empty());
+    assert!(parts.env.is_empty() && parts.stop.is_empty());
     assert_eq!(plan.cwd(), Path::new("/"));
 
     let root = games(&tmp, &[(".", NO), ("a", NO)]);

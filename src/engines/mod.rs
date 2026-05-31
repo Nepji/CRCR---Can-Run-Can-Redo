@@ -30,8 +30,6 @@ pub struct Parts {
     pub argv: Vec<OsString>,
     pub env: Vec<(String, String)>,
     pub stop: Vec<String>,
-    /// Host folder or file, inside path, writable.
-    pub mounts: Vec<(PathBuf, String, bool)>,
     pub needs_display: bool,
     pub needs_xwayland: bool,
 }

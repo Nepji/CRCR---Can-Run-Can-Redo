@@ -39,7 +39,7 @@ fn a_wine_below_usr() {
     ];
     assert_eq!(made.env, env.map(|(k, v)| (k.into(), v.into())));
     assert_eq!(made.stop, ["/usr/bin/wineserver", "-k"]);
-    assert!(made.mounts.is_empty() && !made.needs_display);
+    assert!(!made.needs_display);
 }
 
 #[test]

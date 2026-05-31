@@ -107,7 +107,7 @@ fn an_unfinished_test_blocks_without_the_claim() {
         line(tried(done(), Launch::default())),
         line(tried(refused("net_failed"), refused("build_failed"))),
         line(tried(refused("build_failed"), done())),
-        line(Err(Error::not_built())),
+        line(Err(Error::new(Kind::Failed, "not_built", vec![]))),
         line(Ok(Tried {
             online: done(),
             closed: done(),

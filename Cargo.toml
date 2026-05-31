@@ -16,8 +16,5 @@ toml = "=1.2.3"
 [lints.rust]
 unsafe_code = "deny"
 
-[lints.cargo]
-unused_dependencies = "allow" # until task 0031: later tasks use the rest
-
 [profile.release]
 strip = true
