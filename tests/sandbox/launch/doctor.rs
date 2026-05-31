@@ -41,7 +41,8 @@ fn nothing_left(world: &World) {
     assert!(left.is_empty(), "{left:?}");
 }
 
-const ORDER: [&str; 21] = [
+const ORDER: [&str; 22] = [
+    "copy",
     "cpu",
     "flatpak",
     "runtime",

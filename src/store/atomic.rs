@@ -147,6 +147,22 @@ pub(super) fn parse<T: DeserializeOwned>(bytes: &[u8]) -> Check<T> {
     }
 }
 
+/// Ends the problem of a settings file that only a newer `crcr` can read.
+pub(super) const NEWER: &str = ": written by a newer crcr";
+
+/// `parse` for a settings file, which marks the problem of a newer one.
+pub(super) fn parse_settings<T: DeserializeOwned>(bytes: &[u8]) -> Check<T> {
+    parse(bytes).map_err(|problem| {
+        let text = std::str::from_utf8(bytes).ok();
+        let table = text.and_then(|text| toml::from_str::<toml::Table>(text).ok());
+        let schema = table.and_then(|table| table.get("schema")?.as_integer());
+        match schema {
+            Some(2..) => problem + NEWER,
+            _ => problem,
+        }
+    })
+}
+
 /// The text to write, within the limit that `read` has.
 pub(super) fn compose(value: &impl Serialize) -> Check<String> {
     let text = toml::to_string(value).map_err(|error| error.to_string())?;

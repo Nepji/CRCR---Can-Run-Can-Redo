@@ -45,6 +45,12 @@ pub fn load() -> Result<Vec<Grant>> {
     load_in(&folder(FILE)?)
 }
 
+/// True for the refusal of a settings file that a newer `crcr` wrote.
+pub fn newer(error: &Error) -> bool {
+    let cause = error.detail.as_deref();
+    cause.is_some_and(|cause| cause.ends_with(atomic::NEWER))
+}
+
 /// Reads, changes and writes under the lock of ADR 3.2.
 pub fn change(change: impl FnOnce(&mut Vec<Grant>)) -> Result<()> {
     change_in(&folder(FILE)?, change)
@@ -92,7 +98,7 @@ pub(super) fn check_absolute(text: &str) -> Check {
 }
 
 /// The folder of the user files; `name` is the file to blame.
-pub(super) fn folder(name: &str) -> Result<PathBuf> {
+pub(crate) fn folder(name: &str) -> Result<PathBuf> {
     folder_in(std::env::var_os("XDG_CONFIG_HOME"), std::env::home_dir())
         .ok_or_else(|| invalid(&Path::new("~/.config/crcr").join(name), "no home folder"))
 }
@@ -123,7 +129,7 @@ fn read<T: DeserializeOwned>(
         Err(Bad::Missing) => return Ok(None),
         Err(Bad::Problem(problem)) => return Err(invalid(file, problem)),
     };
-    atomic::parse(&bytes)
+    atomic::parse_settings(&bytes)
         .and_then(|value| check(&value).map(|()| Some(value)))
         .map_err(|problem| invalid(file, problem))
 }

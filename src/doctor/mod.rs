@@ -1,4 +1,5 @@
 pub mod checks;
+mod copy;
 pub mod escape;
 pub mod fixes;
 
@@ -6,7 +7,7 @@ use crate::cli::out::Out;
 use crate::error::{Error, Kind, Result, Warning};
 use crate::launch::tools;
 use crate::names::show;
-use crate::policy::unit;
+use crate::policy::{forbidden, unit};
 use crate::store::{grants, known};
 use crate::sys;
 use crate::texts;
@@ -22,8 +23,7 @@ const REACH: &str = "covers Linux programs without allowed folders";
 
 pub fn run(folder: Option<&Path>, out: &mut Out) -> Result<u8> {
     // A broken file stops every launch, so there is nothing to test.
-    grants::load()?;
-    let mut roots = known::load()?;
+    let (mut roots, old) = copy::settings(grants::load().map(drop), known::load())?;
     if let Some(folder) = folder {
         // Refuses a folder outside every sandbox with `not_in_sandbox`.
         roots = vec![unit::find_root(folder)?.path];
@@ -39,8 +39,13 @@ pub fn run(folder: Option<&Path>, out: &mut Out) -> Result<u8> {
     let signals = sys::signals(&[SIGINT, SIGTERM, SIGHUP]).map_err(broken)?;
 
     let mut all = checks::host(distribution);
+    let refused = forbidden::own_place().err();
+    let not_run = |cause| Err(Error::new(Kind::Failed, "build_failed", vec![]).because(cause));
     let tried = if all.iter().any(|check| check.state == State::Blocked) {
-        Err(Error::new(Kind::Failed, "build_failed", vec![]).because("not run"))
+        not_run("not run")
+    } else if refused.is_some() {
+        // The test starts this copy, and this copy refuses to start anything.
+        not_run("not run: this copy starts nothing")
     } else {
         escape::test(signals.as_fd())
     };
@@ -55,6 +60,7 @@ pub fn run(folder: Option<&Path>, out: &mut Out) -> Result<u8> {
     all.extend([checks::gpu(seen), checks::cve(), checks::previews(&roots)]);
     all.push(checks::handler());
     all.push(line(tried));
+    all.insert(0, copy::check(old, refused));
 
     let signal = sys::next_signal(signals.as_fd()).map_err(broken)?;
     let system = fixes::system(&release);

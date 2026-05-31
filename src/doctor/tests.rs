@@ -153,3 +153,60 @@ fn after_a_signal_the_line_is_still_said() {
     assert!(text.contains("vsock"), "{text}");
     assert!(!text.contains("Launches "), "{text}");
 }
+
+fn refusal(code: &'static str, cause: &str) -> Error {
+    let args = vec![("file", "f".to_string())];
+    Error::new(Kind::Refused, code, args).because(cause)
+}
+
+#[test]
+fn a_newer_settings_file_is_no_reason_to_stop() {
+    let old = || {
+        refusal(
+            "access_invalid",
+            "schema 2 is not supported: written by a newer crcr",
+        )
+    };
+    let damaged = || refusal("access_invalid", "schema is missing");
+    let known = || Ok(vec!["/r".into()]);
+    let kept = |access, known| copy::settings(access, known).map(|(roots, old)| (roots.len(), old));
+    assert_eq!(kept(Ok(()), known()), Ok((1, false)));
+    assert_eq!(kept(Err(old()), known()), Ok((0, true)));
+    assert_eq!(kept(Ok(()), Err(old())), Ok((0, true)));
+    assert_eq!(kept(Err(damaged()), known()), Err(damaged()));
+    assert_eq!(kept(Err(old()), Err(damaged())), Err(damaged()));
+}
+
+#[test]
+fn the_line_of_this_copy() {
+    let said = |exe: &str, old, refused| {
+        let check = copy::line(Path::new(exe), Path::new("/c/crcr"), old, refused);
+        let (exit, text) = printed(&check, false);
+        assert_eq!(check.name, "copy");
+        assert_eq!(exit == 4, check.state == State::Blocked, "{text}");
+        (check.state, text)
+    };
+    let (state, text) = said("/usr/bin/crcr", false, None);
+    assert_eq!(state, State::Ok);
+    let version = include_str!("../../VERSION").trim();
+    let line = format!("\n    installed, version {version}, /usr/bin/crcr.\n");
+    assert!(text.contains(&line), "{text}");
+
+    let (state, text) = said("/d/a%b/crcr", false, None);
+    assert_eq!(state, State::Ok);
+    assert!(text.contains(", /d/a%b/crcr. All copies"), "{text}");
+    assert!(text.contains(" in /c/crcr; "), "{text}");
+
+    let (state, text) = said("/d/crcr", true, None);
+    assert_eq!(state, State::Blocked);
+    assert!(
+        text.contains("\n    portable, ") && text.contains("by a newer crcr"),
+        "{text}"
+    );
+
+    let args = vec![("path", "/d/crcr".into()), ("folder", "/d".into())];
+    let refused = Error::new(Kind::Refused, "own_place", args);
+    let (state, text) = said("/d/crcr", false, Some(refused));
+    assert_eq!(state, State::Blocked);
+    assert!(text.contains("\n    crcr lies in '/d/crcr'"), "{text}");
+}

@@ -264,3 +264,21 @@ fn two_processes_lose_nothing() {
     assert_eq!(load_in(&config).unwrap().len(), 50);
     assert_eq!(known::load_in(&config).unwrap().len(), 50);
 }
+
+#[test]
+fn only_a_newer_schema_is_newer() {
+    let config = temp("grants-newer").join("crcr");
+    for (text, expected) in [
+        ("schema = 2", true),
+        ("schema = 2\nnewer_key = 1", true),
+        ("schema = 0", false),
+        ("", false),
+        ("schema =", false),
+    ] {
+        put(&config, "access.toml", text.as_bytes());
+        put(&config, "sandboxes.toml", text.as_bytes());
+        let access = load_in(&config).unwrap_err();
+        let known = crate::store::known::load_in(&config).unwrap_err();
+        assert_eq!([newer(&access), newer(&known)], [expected; 2], "{text}");
+    }
+}

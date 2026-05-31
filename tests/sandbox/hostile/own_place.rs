@@ -1,5 +1,6 @@
 //! A copy of `crcr` outside `/usr`, and the ways a program could get to change it (ADR-0002 3.2).
 use crate::sandbox::world::{Run, World};
+use serde_json::Value;
 use std::fs;
 use std::path::PathBuf;
 
@@ -117,5 +118,63 @@ fn a_sandbox_moved_into_the_tool_is_refused() {
     let run = world.command(installed, &["run", program]);
     assert_eq!(world.start(run).finish().code(), 0);
     assert!(world.exists("tools/qt/Box/mark"));
+    world.gone(10);
+}
+
+/// The lines `copy` and `escape` of this copy's `doctor`, which ends with `exit`.
+#[track_caller]
+fn doctor(world: &World, exit: i32) -> [Value; 2] {
+    let run = world.run(&["doctor", "--json"]);
+    assert_eq!(run.code(), exit, "{}{}", run.out, run.err);
+    let line: Value = serde_json::from_str(&run.out).unwrap();
+    let checks = line["data"]["checks"].as_array().unwrap();
+    assert_eq!(checks[0]["name"], "copy", "{line}");
+    let escape = checks.iter().find(|check| check["name"] == "escape");
+    [checks[0].clone(), escape.unwrap().clone()]
+}
+
+#[track_caller]
+fn says(check: &Value, field: &str, text: &str) {
+    assert!(check[field].as_str().unwrap().contains(text), "{check}");
+}
+
+#[test]
+#[ignore = "needs a real sandbox"]
+fn doctor_says_which_copy_this_is_and_whether_it_starts() {
+    let (mut world, installed) = copy("own-doctor", "tools/crcr");
+    let [copy, escape] = doctor(&world, 0);
+    assert_eq!([&copy["state"], &escape["state"]], ["ok", "ok"]);
+    says(&copy, "text", "portable, version ");
+    says(&copy, "text", world.binary.to_str().unwrap());
+
+    let own = std::mem::replace(&mut world.binary, installed);
+    world.ok(&["allow", "@home/Box", "@tools", "--rw"]);
+    world.binary = own;
+    let [copy, escape] = doctor(&world, 4);
+    assert_eq!(copy["state"], "blocked");
+    says(&copy, "text", "crcr lies in");
+    says(&escape, "cause", "not run: this copy starts nothing");
+
+    world.write("config/crcr/access.toml", "schema = 2\n");
+    let [copy, escape] = doctor(&world, 4);
+    says(&copy, "text", "by a newer crcr");
+    assert_eq!(escape["state"], "ok", "{escape}");
+
+    world.write("config/crcr/access.toml", "nonsense");
+    let run = world.run(&["doctor", "--json"]);
+    run.refused(3, "access_invalid");
+    world.gone(10);
+}
+
+/// Without the guard its own `init` would be refused, in the middle of the test.
+#[test]
+#[ignore = "needs a real sandbox"]
+fn doctor_of_a_copy_inside_a_sandbox_starts_nothing() {
+    let (mut world, _) = copy("own-doctor-inside", "tools/crcr");
+    fs::rename(world.at("tools"), world.at("home/Box/tools")).unwrap();
+    world.binary = world.at("home/Box/tools/crcr");
+    let [copy, escape] = doctor(&world, 4);
+    says(&copy, "text", "crcr lies in");
+    says(&escape, "cause", "not run: this copy starts nothing");
     world.gone(10);
 }
