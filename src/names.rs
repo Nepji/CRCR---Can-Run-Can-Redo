@@ -70,6 +70,7 @@ pub fn show(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::ffi::OsStr;
 
     const ENCODED: [(&[u8], &str); 7] = [
         (b"100% games", "100%25 games"),
@@ -105,6 +106,29 @@ mod tests {
             "%41", "%0a", "%", "%2", "%G1", "%00", "%D0%86", "a\nb", "a\0b",
         ] {
             assert_eq!(decode(text), None, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn matches_the_gui_cases() {
+        let all: serde_json::Value =
+            serde_json::from_str(include_str!("../gui/tests/names.json")).unwrap();
+        let cases = all["shown"].as_array().unwrap();
+        assert!(cases.len() > 20);
+        for case in cases {
+            let input = case["in"].as_str().unwrap();
+            // As `texts::text` shows a value: only a path place is decoded.
+            let decoded = case["path"]
+                .as_bool()
+                .unwrap()
+                .then(|| decode(input))
+                .flatten();
+            if let Some(bytes) = &decoded {
+                assert_eq!(encode(bytes), input);
+                assert_eq!(encode_path(Path::new(OsStr::from_bytes(bytes))), input);
+            }
+            let shown = show(decoded.as_deref().unwrap_or(input.as_bytes()));
+            assert_eq!(shown, case["out"].as_str().unwrap(), "{input:?}");
         }
     }
 
