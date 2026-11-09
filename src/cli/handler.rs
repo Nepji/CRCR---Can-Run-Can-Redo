@@ -3,12 +3,16 @@ use crate::cli::out::Out;
 use crate::error::{Error, Kind, Result, Warning};
 use crate::launch::tools;
 use crate::names::encode_path;
-use crate::policy::forbidden::{follow, gone, io_failed, read_small, typed, unresolved};
+use crate::policy::forbidden::{
+    follow, gone, io_failed, near_sandbox, read_small, typed, unresolved,
+};
+use crate::store::grants::{self, Grant};
 use crate::store::handler::{self as record, ENTRY, Handler, other_entry};
 use crate::texts;
 use serde_json::json;
 use std::ffi::OsString;
 use std::fs;
+use std::os::unix::fs::MetadataExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -310,21 +314,24 @@ pub fn switch(turn_on: bool, out: &mut Out) -> Result<u8> {
     Ok(0)
 }
 
-/// Is a `.crcr` on the way to the file, or could it be? `find_root` says no for a program in a prefix.
-fn touches(file: &Path) -> bool {
-    let Ok((Some(end), passed)) = follow(file) else {
+/// Is the file in a sandbox, or could one have written it? What cannot be told counts as yes.
+fn touches(file: &Path, grants: Result<Vec<Grant>>) -> bool {
+    let (Ok(grants), Ok((Some(end), passed))) = (grants, follow(file)) else {
         return true;
     };
+    let targets = grants::writable(&grants);
+    // Another name of the same file may lie where a sandbox writes.
+    let linked = targets
+        .iter()
+        .any(|target| target.try_exists().unwrap_or(true))
+        && match fs::symlink_metadata(&end) {
+            Ok(meta) => meta.is_file() && meta.nlink() > 1,
+            Err(error) => !gone(&error),
+        };
     let mut places = passed.iter().map(|(place, _)| place).chain([&end]);
-    places.any(|place| {
-        place.ancestors().any(|folder| {
-            folder.file_name().is_some_and(|name| name == ".crcr")
-                || match fs::symlink_metadata(folder.join(".crcr")) {
-                    Ok(_) => true,
-                    Err(error) => !gone(&error),
-                }
-        })
-    })
+    linked
+        || places
+            .any(|place| near_sandbox(place, targets.iter().map(PathBuf::as_path)) != Ok(false))
 }
 
 /// The `.desktop` file of the earlier handler for this kind of file.
@@ -341,11 +348,11 @@ fn earlier(places: &Places, file: &Path) -> Option<PathBuf> {
     places.startable(name)
 }
 
-/// `run --from-handler`: the earlier handler only for a file that touches no sandbox. Never returns on success.
+/// `run --from-handler`: the earlier handler only if `touches` says no. Never returns on success.
 pub fn open(file: &Path, _out: &mut Out) -> Result<u8> {
     let file = typed(file);
     if std::env::var_os(LOOP).is_none()
-        && !touches(&file)
+        && !touches(&file, grants::load())
         && let Some(entry) = places().and_then(|places| earlier(&places, &file))
         && let Some(gio) = tools::find("gio")
     {

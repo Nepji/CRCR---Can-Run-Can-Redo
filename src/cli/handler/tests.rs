@@ -1,6 +1,7 @@
 //! U1-U7. Folders are arguments: nothing here reads or writes the user's own.
 use super::entry::program;
 use super::*;
+use crate::store::grants::Mode;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{PermissionsExt, symlink};
 
@@ -177,10 +178,84 @@ fn what_touches_a_sandbox() {
         "box/sub/../../out/b.exe",
         "out/loop",
     ] {
-        assert!(touches(&at(path)), "{path}");
+        assert!(touches(&at(path), Ok(vec![])), "{path}");
     }
-    assert!(!touches(&at("out/b.exe")));
-    assert!(!touches(&at("out/none.exe")));
+    assert!(!touches(&at("out/b.exe"), Ok(vec![])));
+    assert!(!touches(&at("out/none.exe"), Ok(vec![])));
+}
+
+fn grant(path: &Path, mode: Mode) -> Grant {
+    Grant {
+        folder: "/box".into(),
+        id: "0".repeat(32),
+        ino: "1".into(),
+        btime: "1.000000000".into(),
+        fsid: String::new(),
+        flag: "allow-path".into(),
+        path: encode_path(path),
+        mode,
+    }
+}
+
+#[test]
+fn what_a_sandbox_may_write() {
+    let dir = Dir::new();
+    let at = |path: &str| dir.0.join(path);
+    for path in [
+        "shared/a.exe",
+        "shared/sub/a.exe",
+        "one/s.exe",
+        "one/t.exe",
+        "out/b.exe",
+        "out/h.exe",
+        "shared2/a.exe",
+        "music/a.exe",
+        "moved/m.exe",
+        "par/x.exe",
+    ] {
+        dir.write(path, b"");
+    }
+    fs::create_dir(at("par/shared")).unwrap();
+    fs::hard_link(at("out/h.exe"), at("shared/h.exe")).unwrap();
+    symlink(at("shared/a.exe"), at("out/in.exe")).unwrap();
+    symlink(at("out/b.exe"), at("shared/out.exe")).unwrap();
+    symlink(at("out"), at("shared/dir")).unwrap();
+    symlink(at("moved"), at("was")).unwrap();
+    let grants = || {
+        let rw = ["shared", "one/s.exe", "was", "par/shared"];
+        let mut all: Vec<Grant> = rw.map(|p| grant(&at(p), Mode::Rw)).into();
+        all.push(grant(&at("music"), Mode::Ro));
+        Ok(all)
+    };
+    for path in [
+        "shared/a.exe",
+        "shared/sub/a.exe",
+        "one/s.exe",
+        "out/in.exe",
+        "shared/out.exe",
+        "shared/dir/b.exe",
+        "was/m.exe",
+        "moved/m.exe",
+        "out/h.exe",
+        "par/shared/../x.exe",
+    ] {
+        assert!(touches(&at(path), grants()), "{path}");
+    }
+    for path in [
+        "out/b.exe",
+        "shared2/a.exe",
+        "one/t.exe",
+        "music/a.exe",
+        "par/x.exe",
+    ] {
+        assert!(!touches(&at(path), grants()), "{path}");
+    }
+    // A second name counts only while some folder can be written.
+    for targets in [vec![], vec![grant(&at("gone"), Mode::Rw)]] {
+        assert!(!touches(&at("out/h.exe"), Ok(targets)));
+    }
+    let broken = Error::new(Kind::Refused, "access_invalid", vec![]);
+    assert!(touches(&at("out/b.exe"), Err(broken)));
 }
 
 #[test]

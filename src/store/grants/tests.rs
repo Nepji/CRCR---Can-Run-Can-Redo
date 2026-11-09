@@ -2,7 +2,9 @@ use super::*;
 use crate::store::atomic::tests::{finish, mode, node, spawn, temp};
 use crate::store::known;
 use rustix::fs::FileType;
+use std::ffi::OsString;
 use std::fs;
+use std::os::unix::ffi::OsStringExt;
 use std::os::unix::fs::{MetadataExt, symlink};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -55,6 +57,16 @@ fn put(config: &Path, name: &str, bytes: &[u8]) {
     mode(config, 0o700);
     fs::write(config.join(name), bytes).unwrap();
     mode(&config.join(name), 0o600);
+}
+
+#[test]
+fn only_what_may_be_written() {
+    let mut ro = grant("/g/ro");
+    ro.mode = Mode::Ro;
+    let mut rw = grant("/g/rw");
+    rw.path = "/srv/100%25/%FF".into();
+    let want = OsString::from_vec(b"/srv/100%/\xff".to_vec());
+    assert_eq!(writable(&[ro, rw]), [PathBuf::from(want)]);
 }
 
 #[test]

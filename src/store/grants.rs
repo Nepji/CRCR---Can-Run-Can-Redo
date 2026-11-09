@@ -10,6 +10,7 @@ use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::fs::DirBuilder;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
+use std::os::unix::ffi::OsStringExt;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -43,6 +44,15 @@ const FILE: &str = "access.toml";
 
 pub fn load() -> Result<Vec<Grant>> {
     load_in(&folder(FILE)?)
+}
+
+/// The paths that some sandbox may change.
+pub fn writable(grants: &[Grant]) -> Vec<PathBuf> {
+    let writable = grants.iter().filter(|grant| grant.mode == Mode::Rw);
+    writable
+        .filter_map(|grant| decode(&grant.path))
+        .map(|bytes| OsString::from_vec(bytes).into())
+        .collect()
 }
 
 /// True for the refusal of a settings file that a newer `crcr` wrote.

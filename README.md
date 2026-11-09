@@ -65,9 +65,12 @@ of a throwaway test sandbox. It changes nothing on the system. Its limits: Wine,
 the self-test covers Linux programs without allowed folders, and it does not show that the internet or sound really work.
 
 `crcr doctor --exe-handler on` sends a double click on a Windows file (`.exe`, `.msi`, `.bat`, `.lnk`, `.url`) in a
-sandbox through `crcr`; files outside a sandbox open with the program chosen before, and `off` takes the change back
-(run it before you remove `crcr`). Starting such a file from a terminal, a menu, "Open with" or another program still
-bypasses the sandbox, and a real double click has not been tested.
+sandbox through `crcr`. A file in a path given with `allow --rw` does not start, because a sandboxed program may have
+written it: `crcr` opens its window, which says that the file is not in a sandbox, and starts nothing. While such a path
+exists, the same happens to a file with a second name (a hard link). `crcr` also opens its window for every Windows file
+while the disk of such a path gives an error or the list of access cannot be read. All other files open with the program
+chosen before, and `off` takes the change back (run it before you remove `crcr`). Starting such a file from a terminal,
+a menu, "Open with" or another program still bypasses the sandbox, and a real double click has not been tested.
 
 Messages are in English or Ukrainian (`CRCR_LANG=en` or `uk`). Help for one command: `crcr COMMAND --help`.
 
@@ -101,6 +104,10 @@ computer or your private networks, or change its own limits.
   public addresses that the computer joins later stays open to them until the sandbox ends.
 - A point-to-point route without a gateway, as some VPNs set it, closes its whole range, also when these are public
   addresses.
+- **Files written through `allow --rw`:** after you take the access away, or rename or move the folder, crcr no longer
+  recognises these files and a double click starts them without the sandbox. A `.lnk` or `.url` elsewhere that points
+  into such a folder, and a second mount of it, are not caught either, nor is a file elsewhere that had a second name in
+  such a folder when a sandbox changed it and then deleted that name. To run one, copy it into a sandbox first.
 - Started from a program that forbids new rights (`no_new_privs`, as some services and editors do), crcr refuses internet;
   folders with `no-net` still work.
 - Programs that only use ALSA are silent unless the host has the ALSA plugin for PulseAudio.

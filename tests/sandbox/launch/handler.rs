@@ -239,6 +239,30 @@ fn what_touches_a_sandbox_never_reaches_the_earlier_handler() {
 
 #[test]
 #[ignore]
+fn what_a_sandbox_may_write_never_reaches_the_earlier_handler() {
+    let handler = Handler::new("handler-shared");
+    handler.switch("on");
+    let shared = handler.program("home/shared/a.exe");
+    let outside = handler.program("home/out/b.exe");
+    handler.reaches("old", &shared);
+    handler
+        .0
+        .ok(&["allow", "@home/Box", "@home/shared", "--rw"]);
+    handler.reaches(&handler.gui(), &shared);
+    let planted = handler.0.at("home/shared/link.exe");
+    symlink(&outside, &planted).unwrap();
+    handler.reaches(&handler.gui(), &planted);
+    handler.reaches("old", &outside);
+    for bad in ["schema = 2\n", "broken"] {
+        handler.0.write("config/crcr/access.toml", bad);
+        handler.reaches(&handler.gui(), &outside);
+    }
+    fs::remove_file(handler.0.at("config/crcr/access.toml")).unwrap();
+    handler.reaches("old", &shared);
+}
+
+#[test]
+#[ignore]
 fn without_a_usable_handler_the_window_opens() {
     let handler = Handler::new("handler-none");
     let file = handler.program("home/out/b.exe");

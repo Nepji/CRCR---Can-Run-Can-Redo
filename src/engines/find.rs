@@ -2,9 +2,8 @@
 
 use super::{Engine, Installed};
 use crate::error::Result;
-use crate::names::decode;
 use crate::policy::forbidden::{Host, Purpose, check_in, near_sandbox, read_small};
-use crate::store::grants::{self, Grant, Mode};
+use crate::store::grants::{self, Grant};
 use std::ffi::OsString;
 use std::os::unix::ffi::OsStringExt;
 use std::os::unix::fs::PermissionsExt;
@@ -32,11 +31,7 @@ impl Places {
 
     /// False if a sandboxed program could replace the engine that another unit runs.
     fn safe(&self, folder: &Path) -> bool {
-        let writable = self.grants.iter().filter(|grant| grant.mode == Mode::Rw);
-        let targets: Vec<PathBuf> = writable
-            .filter_map(|grant| decode(&grant.path))
-            .map(|bytes| OsString::from_vec(bytes).into())
-            .collect();
+        let targets = grants::writable(&self.grants);
         let near = near_sandbox(
             folder,
             self.host.roots.iter().chain(&targets).map(PathBuf::as_path),
