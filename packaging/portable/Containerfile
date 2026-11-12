@@ -1,0 +1,19 @@
+# Images of build.sh (stage `build`) and check.sh (the others). Digests pin the systems; their packages are the
+# newest of each system, checked by the signatures of apt and dnf.
+FROM docker.io/library/debian@sha256:89752e4ca018819124905ecbc6990f385c0e2aab3b7cf7ccb104d7ad3fc5ab5b AS build
+RUN apt-get update && apt-get install -y --no-install-recommends build-essential cmake ninja-build python3 perl \
+    pkg-config xz-utils libwayland-dev libwayland-bin libxkbcommon-dev libfontconfig-dev libfreetype-dev \
+    libdbus-1-dev libatspi2.0-dev fonts-dejavu-core
+
+# What a Debian 12 desktop has, without any Qt 6.
+FROM docker.io/library/debian@sha256:89752e4ca018819124905ecbc6990f385c0e2aab3b7cf7ccb104d7ad3fc5ab5b AS debian
+RUN apt-get update && apt-get install -y --no-install-recommends libfontconfig1 libfreetype6 libxkbcommon0 xkb-data \
+    libwayland-client0 libwayland-cursor0 libdbus-1-3 libstdc++6 fonts-dejavu-core weston
+
+FROM registry.fedoraproject.org/fedora@sha256:de59e30a876532afe5ebf24abdab5c92e11340bf5a902192abf5584b1c4ebf6b AS fedora
+RUN dnf -y --setopt=install_weak_deps=False install fontconfig freetype libxkbcommon xkeyboard-config \
+    libwayland-client libwayland-cursor dbus-libs libstdc++ dejavu-sans-fonts weston
+
+# Fedora with its own Qt: the carried Qt must win over it, and the window must build with it.
+FROM fedora AS fedora-qt
+RUN dnf -y --setopt=install_weak_deps=False install qt6-qtdeclarative-devel cmake ninja-build gcc-c++

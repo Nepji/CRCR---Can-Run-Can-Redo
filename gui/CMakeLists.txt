@@ -19,6 +19,11 @@ qt_add_resources(crcr-gui texts
   PREFIX /texts
   BASE "${CMAKE_CURRENT_SOURCE_DIR}/../texts"
   FILES ${TEXTS})
+option(CRCR_PORTABLE "crcr-gui loads Qt's plugins and QML only from qt/ beside it" OFF)
+if(CRCR_PORTABLE)
+  qt_add_resources(crcr-gui conf PREFIX /qt/etc FILES qt.conf)
+  target_compile_definitions(crcr-gui PRIVATE CRCR_PORTABLE)
+endif()
 target_include_directories(crcr-gui PRIVATE src)
 target_link_libraries(crcr-gui PRIVATE Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2)
 

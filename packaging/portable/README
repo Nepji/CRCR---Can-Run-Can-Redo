@@ -1,0 +1,63 @@
+CanRunCanRedo, portable folder
+==============================
+
+Unpack the archive on your disk. Nothing is installed.
+
+  ./crcr --help       the command line
+  ./crcr-gui FILE     the window for one file
+
+Keep the folder together: the window uses `crcr` and `qt/` beside it. Settings stay in your home folder, not here.
+
+What the system must have
+  crcr       an x86_64 Linux; the sandbox tools that `./crcr doctor` lists
+  crcr-gui   also a Wayland desktop, glibc 2.36 or newer, libstdc++ of GCC 12 or newer, fontconfig and a font,
+             freetype, libxkbcommon, libwayland-client, libwayland-cursor, libdbus-1
+
+Known limits
+  - No window on desktops that have only X11: `crcr-gui` says so and ends with 3. The command line works there.
+    With QT_QPA_PLATFORM=xcb in the environment the window ends with a message of Qt instead.
+  - Not from a disk mounted `noexec`: the system refuses to start programs there. Unpack it elsewhere.
+  - `~/.config/crcr` stays on every computer where this copy ran.
+  - Copies share these settings. After a newer copy has raised their `schema`, older copies refuse to start anything
+    until they are updated.
+  - FAT and exFAT keep no program rights: carry the archive on such a disk, and unpack it on another.
+  - glibc older than 2.36, and systems without glibc (Alpine): only the command line.
+  - The window loads Qt only from `qt/`, not from files put beside it. Whoever sets QT_QPA_PLATFORM_PLUGIN_PATH,
+    LD_LIBRARY_PATH or LD_PRELOAD in your session can still make it load other code; they control the session already.
+  - Updates of your system do not update the Qt in this folder. A security fix in Qt needs a new archive.
+  - Tested only in containers of Debian 12 and Fedora 44 with a test display. Not tested: a real KDE, GNOME or other
+    desktop, screen readers, input methods, scaled screens.
+
+
+Licences
+--------
+CanRunCanRedo itself: its authors have not chosen a licence yet. Without one you have no permission to pass it on.
+
+Qt 6.11.3, Copyright (C) The Qt Company Ltd. and other contributors, is used under the GNU LGPL version 3:
+LICENSES/LGPL-3.0-only.txt, which adds to LICENSES/GPL-3.0-only.txt. LICENSES/qt-notices.txt names the parts of Qt that
+others wrote. Its source was not changed; debug symbols were removed from the built files.
+You may replace Qt: build the same version line with the switches in `packaging/portable/build.sh` of our source and
+put your libraries in `qt/lib` under the same names. You may study and debug the program for that purpose.
+Whoever passes this archive on must also offer the three source archives of Qt (qtbase, qtshadertools, qtdeclarative)
+and our `packaging/portable/`.
+Missing here: the notices of the Rust crates inside `crcr`.
+
+
+For those who build it (in our source, `packaging/portable/`)
+-------------------------------------------------------------
+  cargo build --release --locked
+  build.sh WORK target/x86_64-unknown-linux-musl/release/crcr [COMMIT]
+  check.sh WORK WORK/pack.XXXXXX/crcr-portable-VERSION-x86_64.tar.xz
+
+`build.sh` builds Qt in a Debian 12 container, runs the window tests, builds the window and packs. It stops if a library
+is missing or new. The same `crcr`, commit, Qt files and container image give the same archive, byte for byte. A newer
+image may not: its Debian packages are not pinned.
+`check.sh` tests the archive in Debian 12 and Fedora 44 containers, and tests most checks on something broken.
+Run it after every change of the Qt version: that Qt leaves out the program's own folder (gui/src/main.cpp) is not
+documented by Qt. A new Qt needs new check sums and maybe a new list of libraries in build.sh.
+
+Not in check.sh, by hand in a Debian 12 virtual machine, as an ordinary user, before an archive is given to anyone (T8):
+  1. Unpack, run `./crcr doctor`: it says "portable" and names this folder.
+  2. Make a sandbox with the limit `no-net` and run a console program in it with `./crcr run`: it runs, without network.
+  3. Broken on purpose: try to make the folder `crcr-portable` itself, then its parent folder, a sandbox. `crcr`
+     must refuse with its text `own_place`.

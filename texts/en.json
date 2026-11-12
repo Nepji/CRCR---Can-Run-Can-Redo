@@ -199,6 +199,7 @@
   "gui_no_core": "crcr was not found: {path}. Install it again.",
   "gui_bad_name": "This file name cannot be shown correctly here. Start it from a terminal: crcr run",
   "gui_no_file": "Choose a file in the file manager and open it with CRCR.",
+  "gui_no_wayland": "The portable CRCR window needs a Wayland desktop, and this session has none. The command line works without it: crcr run",
   "gui_moved": "The program started in '{folder}', not in the folder shown before.",
   "engine_same": "Wine and Proton only run the program. The protection is the same sandbox for every engine.",
   "help": "Usage: crcr COMMAND [OPTIONS]\n\nTurns a folder into a sandbox. Programs started from it with crcr run are isolated.\n\n  init       make a folder a sandbox\n  tag        add limits to a folder, define tags\n  untag      remove tags and access\n  allow      give a folder access to one path outside\n  engine     choose Wine or Proton for a folder\n  run        start a program\n  open       look at a foreign file in a throwaway sandbox\n  take-out   copy files out of a sandbox\n  status     show sandboxes, limits and running programs\n  stop       stop programs\n  move-tags  repair tags after a move or a copy\n  doctor     check this system\n\nOptions: --json, --help, --version. Help for one command: crcr COMMAND --help\nExit codes: 0 done, 2 wrong use, 3 refused, 4 this system cannot isolate, 5 failed. run and open return the code of the program, or 125 if crcr itself refused or failed.\nLanguage: CRCR_LANG=en or CRCR_LANG=uk",
