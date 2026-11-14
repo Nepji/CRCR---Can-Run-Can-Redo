@@ -42,5 +42,6 @@ fn request(file: PathBuf, args: Vec<OsString>) -> Request {
         engine: None,
         once: false,
         viewer: true,
+        expect: None,
     }
 }

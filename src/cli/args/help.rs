@@ -17,7 +17,7 @@ pub(super) const COMMANDS: [Spec; 15] = [
     (
         "run",
         "help_run",
-        &["engine", "once", "plan", "from-handler"],
+        &["engine", "once", "plan", "from-handler", "expect"],
     ),
     ("open", "help_open", &["plan"]),
     ("take-out", "help_take_out", &["to", "home", "proton-home"]),
@@ -33,7 +33,7 @@ pub(super) const FLAGS: [&str; 11] = [
     "json", "help", "version", "rw", "once", "plan", "all", "now", "yes", "list", "probe",
 ];
 /// Options that take a value, with the name of that value.
-pub(super) const VALUES: [(&str, &str); 10] = [
+pub(super) const VALUES: [(&str, &str); 11] = [
     ("define", "NAME"),
     ("undefine", "NAME"),
     ("in", "FOLDER"),
@@ -44,6 +44,7 @@ pub(super) const VALUES: [(&str, &str); 10] = [
     ("copied", "ROOT"),
     ("exe-handler", "on|off"),
     ("from-handler", "FILE"),
+    ("expect", "PLAN"),
 ];
 
 pub(super) fn usage(code: &'static str, args: crate::error::Args) -> Error {

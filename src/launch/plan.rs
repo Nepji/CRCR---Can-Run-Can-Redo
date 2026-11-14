@@ -30,6 +30,8 @@ pub struct Request {
     pub once: bool,
     /// `crcr open`: no network, no sound, throwaway home.
     pub viewer: bool,
+    /// The `expect` of the plan that was shown; another plan is refused.
+    pub expect: Option<String>,
 }
 
 impl Request {
@@ -121,7 +123,12 @@ pub fn make_in(request: Request, root: Root, grants: &[Grant]) -> Result<Plan> {
     }
     // Not part of `find_root`: the sandbox may have been moved into the tool's own place.
     forbidden::check_own(&root.path)?;
-    decide(request, root, grants, forbidden::check, engines::choose)
+    let plan = decide(request, root, grants, forbidden::check, engines::choose)?;
+    let expect = plan.request.expect.as_ref();
+    if expect.is_some_and(|expect| *expect != plan.expect()) {
+        return Err(Error::new(Kind::Refused, "plan_changed", vec![]));
+    }
+    Ok(plan)
 }
 
 fn decide(

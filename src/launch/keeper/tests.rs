@@ -85,6 +85,10 @@ impl World {
     }
 
     fn start_with(&self, keeper: Command, file: &Path) -> OwnedFd {
+        self.hand(keeper, file, None)
+    }
+
+    fn hand(&self, keeper: Command, file: &Path, expect: Option<String>) -> OwnedFd {
         let runtime = File::open(self.runtime()).unwrap();
         let lock = lock::lock(runtime.as_fd()).unwrap();
         let request = Request {
@@ -94,6 +98,7 @@ impl World {
             engine: None,
             once: false,
             viewer: false,
+            expect,
         };
         let null = File::open("/dev/null").unwrap();
         hand_over(keeper, &request, &[null.as_fd(); 3], lock).unwrap()
@@ -337,6 +342,7 @@ fn a_disposable_run_holds_running_alone() {
             engine: None,
             once,
             viewer: false,
+            expect: None,
         };
         let null = File::open("/dev/null").unwrap();
         let channel = hand_over(world.command(), &request, &[null.as_fd(); 3], lock).unwrap();
@@ -347,4 +353,34 @@ fn a_disposable_run_holds_running_alone() {
         // Not only closed: a process that another test starts may hold a copy until its `exec`.
         flock(&running.file, FlockOperation::Unlock).unwrap();
     }
+}
+
+#[test]
+fn the_longest_request_fits_one_packet() {
+    use crate::launch::plan::tests::{NO, engine, games, grant, planned};
+    use crate::store::grants::Mode;
+    // PATH_MAX without its NUL; no byte is UTF-8, so each takes three characters.
+    let long = || {
+        let mut path = b"/r".to_vec();
+        while path.len() < 4095 {
+            let name = (4095 - path.len() - 1).min(255);
+            path.push(b'/');
+            path.resize(path.len() + name, 0xFF);
+        }
+        PathBuf::from(OsString::from_vec(path))
+    };
+    let tmp = Tmp::new("keeper", "packet");
+    let root = games(&tmp, &[(".", NO)]);
+    let access = grant(&root, 1, &long(), Mode::Rw);
+    let installed = engine(crate::engines::Engine::Native, "");
+    let mut plan = planned(root, ".", &[access], installed);
+    plan.request.file = long();
+    plan.request.expect = Some(plan.expect());
+
+    let flags = SocketFlags::CLOEXEC;
+    let pair = socketpair(AddressFamily::UNIX, SocketType::SEQPACKET, flags, None);
+    let (ours, theirs) = pair.unwrap();
+    send(ours.as_fd(), &message(&plan.request), &[]).unwrap();
+    let got = receive::<Handover>(theirs.as_fd(), MAX_PACKET).unwrap();
+    assert_eq!(got.unwrap().0.expect, plan.request.expect);
 }

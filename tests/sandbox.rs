@@ -30,6 +30,7 @@ mod sandbox {
         mod channel;
         mod display;
         mod doctor;
+        mod expect;
         mod kernel;
         mod network;
         mod own_place;

@@ -39,27 +39,31 @@ fn every_command() {
         ("engine --list", "EngineList"),
         (
             "run a",
-            r#"Run { file: "a", args: [], engine: None, once: false, plan: false }"#,
+            r#"Run { file: "a", args: [], engine: None, once: false, plan: false, expect: None }"#,
         ),
         (
             "run --engine wine --once --plan a",
-            r#"Run { file: "a", args: [], engine: Some("wine"), once: true, plan: true }"#,
+            r#"Run { file: "a", args: [], engine: Some("wine"), once: true, plan: true, expect: None }"#,
         ),
         (
             "run --engine=proton a --engine wine",
-            r#"Run { file: "a", args: [], engine: Some("wine"), once: false, plan: false }"#,
+            r#"Run { file: "a", args: [], engine: Some("wine"), once: false, plan: false, expect: None }"#,
         ),
         (
             "run a.exe --once -- --json -x",
-            r#"Run { file: "a.exe", args: ["--json", "-x"], engine: None, once: true, plan: false }"#,
+            r#"Run { file: "a.exe", args: ["--json", "-x"], engine: None, once: true, plan: false, expect: None }"#,
         ),
         (
             "run -- -x.exe -- -a",
-            r#"Run { file: "-x.exe", args: ["-a"], engine: None, once: false, plan: false }"#,
+            r#"Run { file: "-x.exe", args: ["-a"], engine: None, once: false, plan: false, expect: None }"#,
         ),
         (
             "run a -- -- ",
-            r#"Run { file: "a", args: ["--", ""], engine: None, once: false, plan: false }"#,
+            r#"Run { file: "a", args: ["--", ""], engine: None, once: false, plan: false, expect: None }"#,
+        ),
+        (
+            "run --expect X a",
+            r#"Run { file: "a", args: [], engine: None, once: false, plan: false, expect: Some("X") }"#,
         ),
         ("run --from-handler a", r#"FromHandler { file: "a" }"#),
         ("open a --plan", r#"Open { file: "a", plan: true }"#),
@@ -168,6 +172,14 @@ fn errors() {
         ("take-out --to d", "missing", "FILE|take-out"),
         ("run a --engine", "missing", "ENGINE|run"),
         ("run a --engine=", "missing", "ENGINE|run"),
+        ("run a --expect", "missing", "PLAN|run"),
+        ("run a --expect=", "missing", "PLAN|run"),
+        ("open --expect X a", "option", "--expect|open"),
+        (
+            "run --from-handler a --expect X",
+            "conflict",
+            "--from-handler|--expect|run",
+        ),
         ("run a b", "extra", "b|run"),
         ("run --from-handler a -- b", "extra", "b|run"),
         ("engine --list F", "extra", "F|engine"),
@@ -213,6 +225,9 @@ fn errors() {
     let name = OsString::from_vec(vec![b'a', 0xFF]);
     let line = vec!["tag".into(), "F".into(), name];
     refused(line, "value", r"a\xff|NAME|tag");
+    let text = OsString::from_vec(vec![b'a', 0xFF]);
+    let line = vec!["run".into(), "--expect".into(), text, "f".into()];
+    refused(line, "value", r"a\xff|--expect|run");
 }
 
 #[test]

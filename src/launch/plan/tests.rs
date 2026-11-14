@@ -76,6 +76,7 @@ pub(in crate::launch) fn request(file: &Path) -> Request {
         engine: None,
         once: false,
         viewer: false,
+        expect: None,
     }
 }
 
@@ -390,4 +391,20 @@ fn a_viewer_is_what_args_say() {
     let inside = plan.engine_path();
     let same = engines::parts(&plan.engine, &inside, &plan.request.file, &[], true).unwrap();
     assert_eq!(plan.parts(true).unwrap().argv, same.argv);
+}
+
+#[test]
+fn only_the_plan_that_was_shown_is_made() {
+    let tmp = Tmp::new("launch-plan", "expect");
+    tmp.file("Games/run", "#!/bin/sh\n");
+    chmod(&tmp.at("Games/run"), 0o755);
+    let planned = |expect: Option<String>| {
+        let mut request = request(&tmp.at("Games/run"));
+        request.expect = expect;
+        make_in(request, games(&tmp, &[(".", NO)]), &[])
+    };
+    let shown = planned(None).unwrap().expect();
+    assert!(planned(Some(shown.clone())).is_ok());
+    let other = planned(Some(shown + " ")).unwrap_err();
+    assert_eq!(other, refused("plan_changed"));
 }

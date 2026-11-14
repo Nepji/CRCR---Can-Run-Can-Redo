@@ -48,6 +48,7 @@ fn built_with(world: &World, file: &Path, given: &Given) -> (PathBuf, OwnedFd, B
         engine: None,
         once: false,
         viewer: false,
+        expect: None,
     };
     let root = find_root(&request.file).unwrap();
     let plan = plan::make_in(request, root, &[]).unwrap();
@@ -121,6 +122,7 @@ fn a_handover_has_four_or_five_descriptors() {
             engine: None,
             once: false,
             viewer: false,
+            expect: None,
         };
         let null = File::open("/dev/null").unwrap();
         send(ours.as_fd(), &message, &vec![null.as_fd(); count]).unwrap();
@@ -591,6 +593,7 @@ fn a_viewer_sees_only_its_copy() {
         engine: None,
         once: false,
         viewer: true,
+        expect: None,
     };
     let mut keeper = world.command();
     keeper.env("WAYLAND_DISPLAY", &display.1);
@@ -614,4 +617,40 @@ fn a_viewer_sees_only_its_copy() {
     let expected = "['note']\nthe text\n/\n['lo']\nFalse\nFalse\n[]\nFalse False\n[]\n[]\n";
     assert_eq!(seen, expected);
     world.gone(Duration::from_secs(5));
+}
+
+#[test]
+#[ignore = "needs a real bwrap; run outside any other sandbox"]
+fn a_plan_other_than_the_shown_one_starts_nothing() {
+    let world = World::new("expect");
+    let file = world.program("home/Box/run.sh");
+    fs::write(&file, "#!/bin/sh\necho > mark\n").unwrap();
+    let file = file.canonicalize().unwrap();
+    let shown = |file: &Path| {
+        let request = Request {
+            file: file.into(),
+            on_c: None,
+            args: vec![],
+            engine: None,
+            once: false,
+            viewer: false,
+            expect: None,
+        };
+        let root = find_root(file).unwrap();
+        plan::make_in(request, root, &[]).unwrap().expect()
+    };
+    let other = world.program("home/Box/other.sh").canonicalize().unwrap();
+    let channel = world.hand(world.command(), &file, Some(shown(&other)));
+    match answer(&channel) {
+        FromKeeper::Refused { note, exit } => {
+            assert_eq!((note.code.as_str(), exit), ("plan_changed", 125));
+        }
+        other => panic!("{other:?}"),
+    }
+    world.clean();
+    assert!(!world.at("home/Box/mark").exists());
+
+    ran(&world.hand(world.command(), &file, Some(shown(&file))));
+    assert!(world.at("home/Box/mark").exists());
+    world.clean();
 }

@@ -28,14 +28,14 @@ void Crcr::plan(const QString &file, const QString &engine, bool once)
     call(Plan, arguments << file);
 }
 
-void Crcr::start(const QString &file, const QString &engine, bool once)
+void Crcr::start(const QString &file, const QString &engine, bool once, const QString &expect)
 {
     QStringList arguments{"--json", "run"};
     if (!engine.isEmpty())
         arguments << "--engine" << engine;
     if (once)
         arguments << "--once";
-    call(Start, arguments << file);
+    call(Start, arguments << "--expect" << expect << file);
 }
 
 void Crcr::open(const QString &file)

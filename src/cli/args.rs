@@ -54,6 +54,7 @@ pub enum Command {
         engine: Option<String>,
         once: bool,
         plan: bool,
+        expect: Option<String>,
     },
     FromHandler {
         file: PathBuf,
@@ -158,7 +159,9 @@ impl Line {
             }
             "run" => {
                 if let Some(file) = self.path("from-handler")? {
-                    let other = ["engine", "once", "plan"].into_iter().find(|n| self.has(n));
+                    let other = ["engine", "once", "plan", "expect"]
+                        .into_iter()
+                        .find(|n| self.has(n));
                     if let Some(other) = other {
                         return Err(self.conflict("--from-handler", &format!("--{other}")));
                     }
@@ -168,12 +171,15 @@ impl Line {
                         Some(engine) => Some(self.engine(engine, "--engine")?),
                         None => None,
                     };
+                    let expect = self.option("expect")?;
+                    let expect = expect.map(|text| self.text(text, "--expect")).transpose()?;
                     Command::Run {
                         file: self.file("FILE")?,
                         args: self.values.drain(..).collect(),
                         engine,
                         once: self.has("once"),
                         plan: self.has("plan"),
+                        expect,
                     }
                 }
             }

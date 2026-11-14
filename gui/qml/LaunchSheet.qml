@@ -21,7 +21,8 @@ FocusScope {
 
     readonly property bool choosable: !listing && ["checking", "ready", "refused"].includes(step)
     readonly property bool hasChoice: ["checking", "ready", "refused", "starting"].includes(phase)
-    readonly property bool canStart: (phase === "ready" || phase === "refused") && (plan !== null || openable)
+    readonly property bool stale: phase === "refused" && !!refusal && refusal.code === "plan_changed"
+    readonly property bool canStart: (phase === "ready" || phase === "refused") && (plan !== null || openable || stale)
     readonly property string refusalText: refusal ? (refusal.text !== undefined ? refusal.text : word(refusal.code, refusal.args)) : ""
     readonly property string status: ({checking: "gui_busy", starting: "gui_busy", running: "gui_running",
         ended: "gui_ended", refused: "gui_blocked"})[phase] || ""
@@ -49,6 +50,10 @@ FocusScope {
         crcr.plan(file, engine, once)
     }
     function start() {
+        if (stale) {
+            replan()
+            return
+        }
         refusal = null
         if (openable) {
             step = "starting"
@@ -62,7 +67,7 @@ FocusScope {
             return
         }
         step = "starting"
-        crcr.start(resolved, engine, once)
+        crcr.start(resolved, engine, once, plan.expect)
     }
     function leave() {
         if (step !== "starting") {
@@ -90,6 +95,9 @@ FocusScope {
             step = "ready"
         } else {
             refusal = json
+            // The shown rows are no longer true; a new plan needs its own click.
+            if (code === "plan_changed")
+                plan = null
             openable = openable || (planning && (code === "not_in_sandbox" || (code === "engine_wrong" && named === "native")))
             step = "refused"
         }
@@ -109,9 +117,6 @@ FocusScope {
             if (json.type === "warning") {
                 sheet.addNote(json.text !== undefined ? json.text : sheet.word(json.code, json.args))
             } else if (json.type === "started") {
-                // The folder may have changed between plan and start.
-                if (sheet.plan && json.unit !== sheet.plan.unit)
-                    sheet.addNote(sheet.word("gui_moved", {folder: rowList.folder(json.unit)}))
                 sheet.step = "running"
                 if (sheet.leaving)
                     sheet.quit()
@@ -391,7 +396,7 @@ FocusScope {
             primary: true
             visible: sheet.hasChoice
             enabled: sheet.canStart
-            text: sheet.word(sheet.openable ? "gui_open" : "gui_start")
+            text: sheet.word(sheet.openable ? "gui_open" : sheet.stale ? "gui_replan" : "gui_start")
             Accessible.description: enabled ? "" : sheet.refusalText || (sheet.status ? sheet.word(sheet.status) : "")
             onClicked: sheet.start()
         }

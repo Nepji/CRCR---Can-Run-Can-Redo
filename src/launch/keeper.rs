@@ -62,6 +62,7 @@ struct Handover {
     engine: Option<String>,
     once: bool,
     viewer: bool,
+    expect: Option<String>,
 }
 
 /// Client side: starts the keeper and gives it `lock`; returns the channel to it.
@@ -105,6 +106,7 @@ fn message(request: &Request) -> Handover {
         engine: request.engine.clone(),
         once: request.once,
         viewer: request.viewer,
+        expect: request.expect.clone(),
     }
 }
 
@@ -240,6 +242,7 @@ fn handover(cancel: &Cancel<'_>) -> Result<(Request, Vec<OwnedFd>, Lock)> {
         engine: message.engine,
         once: message.once,
         viewer: message.viewer,
+        expect: message.expect,
     };
     Ok((request, files, lock))
 }
@@ -281,9 +284,10 @@ fn build(cancel: &Cancel<'_>) -> Result<(Keeper, Program, Result<()>)> {
     } else {
         let root = find_root(&request.file)?;
         let (path, runtime, running) = held(root.dir.as_fd(), &lock, request.once)?;
-        known::add(&root.path)?;
         open_files(unit::folders(&root.tags).len() as u64, &root.path)?;
         let plan = plan::make_in(request, root, &grants::load()?)?;
+        // Only now: a refused start must not record a folder that was swapped in.
+        known::add(&plan.root.path)?;
         (plan, path, runtime, running)
     };
     let request = &plan.request;

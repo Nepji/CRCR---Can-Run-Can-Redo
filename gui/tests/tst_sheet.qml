@@ -20,7 +20,7 @@ TestCase {
             signal event(var json)
             signal finished()
             function plan(file, engine, once) { calls.push(["plan", file, engine, once]) }
-            function start(file, engine, once) { calls.push(["start", file, engine, once]) }
+            function start(file, engine, once, expect) { calls.push(["start", file, engine, once, expect]) }
             function open(file) { calls.push(["open", file]) }
             function engines() { calls.push(["engines"]) }
             function cancel() { calls.push(["cancel"]) }
@@ -48,7 +48,7 @@ TestCase {
     }
     function plan(more) {
         return Object.assign({type: "plan", file: "/box/a%2525.sh", root: "/box", unit: ".", engine: "native",
-            once: false, limits: [], access: null, warnings: [{code: "clipboard", args: {}}]}, more)
+            once: false, limits: [], access: null, expect: "E1", warnings: [{code: "clipboard", args: {}}]}, more)
     }
     function refused(code, args) { return {type: "refused", code: code, args: args || {}} }
     function walk(item, found) {
@@ -83,7 +83,7 @@ TestCase {
         verify(has(sheet, "clipboard"))
         named(sheet, "primary").clicked()
         // The decoded `file` of the plan, not the typed name.
-        compare(crcr.calls[1], ["start", "/box/a%25.sh", "", false])
+        compare(crcr.calls[1], ["start", "/box/a%25.sh", "", false, "E1"])
         compare(sheet.phase, "starting")
         checkButtons(sheet, "gui_cancel", "gui_start", false)
         verify(!named(sheet, "once").enabled)
@@ -230,7 +230,7 @@ TestCase {
         verify(radios(sheet)[1].checked)
         compare(radios(sheet)[0].text, "gui_engine_folder{\"engine\":\"proton:A\"}")
         named(sheet, "primary").clicked()
-        compare(crcr.calls[3], ["start", "/box/a%25.sh", "wine", false])
+        compare(crcr.calls[3], ["start", "/box/a%25.sh", "wine", false, "E1"])
 
         for (const one of [[refused("engine_choice", {names: "a, b"}), "proton"],
                            [refused("engine_missing", {engine: "proton:Gone"}), "proton:Gone"],
@@ -274,10 +274,29 @@ TestCase {
         crcr.event(plan({warnings: [{code: "clipboard", args: {}}, {code: "no_names", args: {reason: "r"}}]}))
         named(sheet, "primary").clicked()
         crcr.event({type: "warning", code: "clipboard", args: {}, text: "clipboard"})
-        crcr.event({type: "started", unit: "other"})
+        crcr.event({type: "started", unit: "."})
         crcr.event({type: "exited", hints: [{code: "hint_possible", args: {}}]})
         crcr.event({type: "warning", code: "unheard_of", args: {}, text: "its own text"})
-        compare(sheet.notes, ["clipboard", "no_names{\"reason\":\"r\"}", "gui_moved{\"folder\":\"/box/other\"}", "its own text"])
+        compare(sheet.notes, ["clipboard", "no_names{\"reason\":\"r\"}", "its own text"])
+    }
+
+    function test_plan_changed() {
+        const [sheet, crcr] = make()
+        crcr.event(plan({unit: "in"}))
+        named(sheet, "primary").clicked()
+        crcr.event(refused("plan_changed"))
+        compare(sheet.phase, "refused")
+        compare(named(sheet, "rows").model, [])
+        checkButtons(sheet, "gui_close", "gui_replan", true)
+        named(sheet, "primary").clicked()
+        compare(sheet.phase, "checking")
+        compare(crcr.calls.length, 3)
+        compare(crcr.calls[2], ["plan", "/box/a b.sh", "", false])
+        crcr.event(plan({expect: "E2"}))
+        checkButtons(sheet, "gui_cancel", "gui_start", true)
+        compare(crcr.calls.length, 3)
+        named(sheet, "primary").clicked()
+        compare(crcr.calls[3], ["start", "/box/a%25.sh", "", false, "E2"])
     }
 
     function test_keys() {

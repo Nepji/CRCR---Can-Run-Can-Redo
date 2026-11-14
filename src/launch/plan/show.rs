@@ -74,7 +74,26 @@ impl Plan {
         lines.into_iter().map(line).collect()
     }
 
+    /// What `--expect` of a later `run` is compared with: all that is shown, and the unit's id.
+    pub(crate) fn expect(&self) -> String {
+        let mut shown = self.shown();
+        shown["id"] = self.unit.id.as_str().into();
+        shown.to_string()
+    }
+
     fn json(&self) -> Value {
+        let warning = |warning: &Warning| {
+            let args = warning.args.iter();
+            let args = args.map(|(name, value)| (name.to_string(), Value::from(value.as_str())));
+            json!({ "code": warning.code, "args": Value::Object(args.collect()) })
+        };
+        let mut plan = self.shown();
+        plan["warnings"] = self.warnings.iter().map(warning).collect();
+        plan["expect"] = (!self.request.viewer).then(|| self.expect()).into();
+        plan
+    }
+
+    fn shown(&self) -> Value {
         let sandbox = |path: &Path| (!self.request.viewer).then(|| encode_path(path));
         let limit = |active: &Active| {
             let name = match active.limit {
@@ -84,11 +103,6 @@ impl Plan {
             json!({ "name": name, "from": encode_path(&active.from), "via": active.via })
         };
         let access = |access: Access| json!({ "path": access.path, "mode": access.mode, "inside": access.inside });
-        let warning = |warning: &Warning| {
-            let args = warning.args.iter();
-            let args = args.map(|(name, value)| (name.to_string(), Value::from(value.as_str())));
-            json!({ "code": warning.code, "args": Value::Object(args.collect()) })
-        };
         json!({
             "file": encode_path(self.request.program()),
             "root": sandbox(&self.root.path),
@@ -97,7 +111,6 @@ impl Plan {
             "once": self.request.once || self.request.viewer,
             "limits": self.unit.limits.iter().map(limit).collect::<Vec<_>>(),
             "access": self.access().map(access),
-            "warnings": self.warnings.iter().map(warning).collect::<Vec<_>>(),
         })
     }
 }

@@ -14,7 +14,7 @@ public:
     explicit Crcr(int limitMs = 10000);
     ~Crcr() override;
     Q_INVOKABLE void plan(const QString &file, const QString &engine, bool once);
-    Q_INVOKABLE void start(const QString &file, const QString &engine, bool once);
+    Q_INVOKABLE void start(const QString &file, const QString &engine, bool once, const QString &expect);
     Q_INVOKABLE void open(const QString &file);
     Q_INVOKABLE void engines();
     Q_INVOKABLE void cancel();

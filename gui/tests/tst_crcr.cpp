@@ -33,14 +33,33 @@ private slots:
         sent(log, {"--json", "run", "--plan", file});
         crcr.plan(file, engine, true);
         sent(log, {"--json", "run", "--plan", "--engine", engine, "--once", file});
-        crcr.start(file, "", false);
-        sent(log, {"--json", "run", file});
-        crcr.start(file, engine, true);
-        sent(log, {"--json", "run", "--engine", engine, "--once", file});
+        crcr.start(file, "", false, "x");
+        sent(log, {"--json", "run", "--expect", "x", file});
+        crcr.start(file, engine, true, "x");
+        sent(log, {"--json", "run", "--engine", engine, "--once", "--expect", "x", file});
         crcr.open(file);
         sent(log, {"--json", "open", file});
         crcr.engines();
         sent(log, {"--json", "engine", "--list"});
+    }
+
+    // The text goes back byte for byte; an empty one is still sent, so that nothing starts unchecked.
+    void expectIsHandedBack()
+    {
+        const QString expect = QString::fromUtf8("Ж 𝄞 \\\" \\\\ %25 \uFEFF .");
+        const QJsonObject plan{{"v", 1}, {"type", "plan"}, {"limits", QJsonArray()},
+            {"warnings", QJsonArray()}, {"expect", expect}};
+        put("plan", QJsonDocument(plan).toJson(QJsonDocument::Compact) + "\n");
+        Crcr crcr;
+        Log log(crcr);
+        crcr.plan("/f", "", false);
+        QTRY_COMPARE(log.finished, 1);
+        crcr.start("/f", "", false, log.events.first().value("expect").toString());
+        QTRY_COMPARE(log.finished, 2);
+        QVERIFY(read(path("args")).contains(QByteArray("--expect") + '\0' + expect.toUtf8() + '\0'));
+        crcr.start("/f", "", false, "");
+        QTRY_COMPARE(log.finished, 3);
+        QCOMPARE(received(), (QStringList{"--json", "run", "--expect", "", "/f"}));
     }
 
     // T-C2
@@ -64,7 +83,7 @@ private slots:
         if (kind == "plan")
             crcr.plan("/f", "", false);
         else if (kind == "run")
-            crcr.start("/f", "", false);
+            crcr.start("/f", "", false, "x");
         else if (kind == "open")
             crcr.open("/f");
         else
@@ -110,7 +129,7 @@ private slots:
         if (planning)
             crcr.plan("/f", "", false);
         else
-            crcr.start("/f", "", false);
+            crcr.start("/f", "", false, "x");
         QTRY_COMPARE(log.finished, 1);
         checkNoAnswer(log);
     }
@@ -136,7 +155,7 @@ private slots:
         put("wait");
         Crcr crcr(100);
         Log log(crcr);
-        crcr.start("/f", "", false);
+        crcr.start("/f", "", false, "x");
         QVERIFY(written());
         QTest::qWait(400);
         QCOMPARE(log.finished, 0);
@@ -207,13 +226,13 @@ private slots:
         put("wait");
         Crcr crcr;
         Log log(crcr);
-        crcr.start("/f", "", false);
+        crcr.start("/f", "", false, "x");
         QTRY_COMPARE(log.events.size(), 1);
         const QStringList first = received();
         crcr.plan("/g", "", false);
         crcr.engines();
         crcr.open("/g");
-        crcr.start("/g", "", false);
+        crcr.start("/g", "", false, "x");
         QTest::qWait(200);
         QCOMPARE(received(), first);
         QCOMPARE(log.finished, 0);
@@ -227,7 +246,7 @@ private slots:
         put("wait");
         Crcr crcr;
         Log log(crcr);
-        crcr.start("/f", "", false);
+        crcr.start("/f", "", false, "x");
         QTRY_COMPARE(log.events.size(), 1);
         const int old = pid();
         crcr.plan("/f", "", false);
@@ -251,7 +270,7 @@ private slots:
             put("stubborn");
         Crcr crcr;
         Log log(crcr);
-        crcr.start("/f", "", false);
+        crcr.start("/f", "", false, "x");
         QVERIFY(written());
         QElapsedTimer timer;
         timer.start();
@@ -268,7 +287,7 @@ private slots:
         put("wait");
         Crcr crcr;
         Log log(crcr);
-        crcr.start("/f", "", false);
+        crcr.start("/f", "", false, "x");
         QTRY_COMPARE(log.events.size(), 1);
         crcr.cancel();
         QTest::qWait(200);
@@ -293,7 +312,7 @@ private slots:
         auto crcr = std::make_unique<Crcr>();
         Log log(*crcr);
         if (run)
-            crcr->start("/f", "", false);
+            crcr->start("/f", "", false, "x");
         else
             crcr->plan("/f", "", false);
         QVERIFY(written());

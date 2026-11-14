@@ -23,7 +23,11 @@ fn json_of_the_contract() {
         "access": {"path": "/home/ann/Music", "mode": "ro", "inside": "/access/Music"},
         "warnings": [{"code": "clipboard", "args": {}}],
     });
-    assert_eq!(example(&tmp, Mode::Ro).json(), expected);
+    let plan = example(&tmp, Mode::Ro);
+    let mut json = plan.json();
+    let expect = json.as_object_mut().unwrap().remove("expect");
+    assert_eq!(expect, Some(json!(plan.expect())));
+    assert_eq!(json, expected);
 }
 
 #[test]
@@ -46,6 +50,7 @@ fn json_without_and_with_more() {
     assert_eq!((&json["root"], &json["unit"]), (&json!(null), &json!(null)));
     assert_eq!(json["engine"], "native");
     assert_eq!(json["once"], true);
+    assert_eq!(json["expect"], json!(null));
 }
 
 #[test]
@@ -109,4 +114,33 @@ fn a_program_on_drive_c_keeps_its_path() {
         (&json["unit"], &json["engine"]),
         (&json!("a"), &json!("wine"))
     );
+}
+
+#[test]
+fn expect_differs_for_each_shown_fact() {
+    let tmp = Tmp::new("launch-show", "expect");
+    let shown = example(&tmp, Mode::Ro).expect();
+    let changes: [fn(&mut Plan); 10] = [
+        |plan| plan.request.file = "/other".into(),
+        |plan| plan.root.path = "/other".into(),
+        |plan| plan.unit.folder = "other".into(),
+        |plan| plan.unit.id = "9".into(),
+        |plan| plan.unit.limits[0].limit = Limit::NoShare,
+        |plan| plan.unit.limits[0].from = ".".into(),
+        |plan| plan.unit.access.as_mut().unwrap().path = "/other".into(),
+        |plan| plan.unit.access.as_mut().unwrap().mode = Mode::Rw,
+        |plan| plan.engine.engine = Engine::Proton("P".into()),
+        |plan| plan.request.once = true,
+    ];
+    for (number, change) in changes.iter().enumerate() {
+        let mut plan = example(&tmp, Mode::Ro);
+        assert_eq!(plan.expect(), shown);
+        change(&mut plan);
+        assert_ne!(plan.expect(), shown, "change {number}");
+    }
+    // Neither is shown by the window.
+    let mut plan = example(&tmp, Mode::Ro);
+    plan.warnings.clear();
+    plan.request.args = vec!["x".into()];
+    assert_eq!(plan.expect(), shown);
 }

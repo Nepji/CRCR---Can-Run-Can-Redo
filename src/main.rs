@@ -163,6 +163,7 @@ fn dispatch(command: Command, lang: texts::Lang, out: &mut Out) -> Result<u8> {
             engine,
             once,
             plan,
+            expect,
         } => {
             let request = launch::plan::Request {
                 file,
@@ -171,6 +172,7 @@ fn dispatch(command: Command, lang: texts::Lang, out: &mut Out) -> Result<u8> {
                 engine,
                 once,
                 viewer: false,
+                expect,
             };
             cli::run::run(request, plan, out)
         }
