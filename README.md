@@ -1,13 +1,18 @@
-# CanRunCanRedo
+<p align="center">
+  <img src="design/banner/banner.svg" alt="CanRunCanRedo — Stray Awake. Built while stray dogs were awake" width="800">
+</p>
 
-A tool for Linux that turns a folder into a sandbox. Programs started from that folder with `crcr run` (Linux programs,
-and Windows programs through Wine or Proton) run isolated from the rest of your system.
+<p align="center">
+  A tool for Linux that turns a folder into a sandbox. Programs started from that folder with <code>crcr run</code>
+  (Linux programs, and Windows programs through Wine or Proton) run isolated from the rest of your system.
+</p>
 
-**State: pre-release.** It works on the one tested machine (Fedora 44, KDE Plasma, btrfs, AMD graphics). There is no
+---
+
+**State: pre-release.** It works on the one tested machine. There is no
 package yet and no other distribution is tested.
 
-CRCR greatly reduces the risk from untrusted programs and files, but it shares your system's kernel, so it cannot
-guarantee containment. For known malware use a separate virtual machine.
+CRCR greatly reduces the risk from untrusted programs and files. For known malware use a separate virtual machine.
 
 ## Quick start
 Build `crcr` (see "Build") and put it in your `PATH`. Run it as an ordinary user, not as root.
@@ -156,6 +161,3 @@ with a stand-in for `crcr`; it has not been tried on a real desktop or with a sc
 click in Dolphin has not been tested.
 
 There is no supported way to install either of them yet.
-
-## Licence
-Not chosen yet.
