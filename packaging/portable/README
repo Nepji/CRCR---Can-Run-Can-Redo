@@ -31,16 +31,19 @@ Known limits
 
 Licences
 --------
-CanRunCanRedo itself: its authors have not chosen a licence yet. Without one you have no permission to pass it on.
+CanRunCanRedo: Copyright (C) 2026 Nepji.
+Licensed under the GNU General Public License as published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version (SPDX: GPL-3.0-or-later). See LICENSE (or LICENSES/GPL-3.0-only.txt
+for the same GPLv3 text).
 
-Qt 6.11.3, Copyright (C) The Qt Company Ltd. and other contributors, is used under the GNU LGPL version 3:
-LICENSES/LGPL-3.0-only.txt, which adds to LICENSES/GPL-3.0-only.txt. LICENSES/qt-notices.txt names the parts of Qt that
-others wrote. Its source was not changed; debug symbols were removed from the built files.
+Qt 6.11.3, Copyright (C) The Qt Company Ltd. and other contributors, is used under the GNU LGPL version 3
+(LGPL-3.0-only): LICENSES/LGPL-3.0-only.txt, which adds to LICENSES/GPL-3.0-only.txt. LICENSES/qt-notices.txt names
+the parts of Qt that others wrote. Its source was not changed; debug symbols were removed from the built files.
 You may replace Qt: build the same version line with the switches in `packaging/portable/build.sh` of our source and
 put your libraries in `qt/lib` under the same names. You may study and debug the program for that purpose.
 Whoever passes this archive on must also offer the three source archives of Qt (qtbase, qtshadertools, qtdeclarative)
 and our `packaging/portable/`.
-Missing here: the notices of the Rust crates inside `crcr`.
+Missing here: the notices of the Rust crates and musl inside `crcr`.
 
 
 For those who build it (in our source, `packaging/portable/`)

@@ -117,7 +117,7 @@ pack() { # VERSION EPOCH
   cmake --build /tmp/gui --parallel "$JOBS" --target crcr-gui
 
   mkdir "$o" "$o/LICENSES"
-  cp /pack/crcr /tmp/gui/crcr-gui /src/packaging/portable/README "$o/"
+  cp /pack/crcr /tmp/gui/crcr-gui /src/LICENSE /src/packaging/portable/README "$o/"
   for n in $(libraries | grep '^qt/plugins/'); do install -D "$q/${n#qt/}" "$o/$n"; done
   # The QML folders that our files import, directly or not.
   $q/libexec/qmlimportscanner -rootPath /src/gui/qml -importPath $q/qml >/tmp/imports.json

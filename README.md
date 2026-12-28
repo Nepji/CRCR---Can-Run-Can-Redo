@@ -161,3 +161,13 @@ with a stand-in for `crcr`; it has not been tried on a real desktop or with a sc
 click in Dolphin has not been tested.
 
 There is no supported way to install either of them yet.
+
+## License
+Copyright (C) 2026 Nepji.
+
+CanRunCanRedo (the whole repository, including `src/`, `gui/`, `data/`, `texts/`, `packaging/`, and `design/banner/`) is
+free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published
+by the Free Software Foundation, either version 3 of the License, or (at your option) any later version
+(`GPL-3.0-or-later`). See [LICENSE](LICENSE) for the full text.
+
+When distributed with Qt 6, Qt itself remains under `LGPL-3.0-only` (see `packaging/portable/README`).

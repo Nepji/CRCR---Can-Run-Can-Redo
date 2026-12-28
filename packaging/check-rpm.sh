@@ -29,7 +29,7 @@ check3() { # the file list
     for c in lexopt libc rustix serde serde_json toml; do
         grep -q "^$l/$c-[0-9][^/]*/" <<<"$files" || fail "no licence of $c"
     done
-    for f in rust/COPYRIGHT-library.html rust/licenses/MIT.txt rust/licenses/Apache-2.0.txt; do
+    for f in LICENSE rust/COPYRIGHT-library.html rust/licenses/MIT.txt rust/licenses/Apache-2.0.txt; do
         grep -qx "$l/$f" <<<"$files" || fail "no $f"
     done
     grep -q "musl libc" "$U$l/rust/COPYRIGHT-library.html" 2>/dev/null || fail "no notice of musl"

@@ -285,7 +285,7 @@ t6() {
     [[ $(head -c 4 "$f" | od -An -c | tr -d ' ') != 177ELF ]] || echo "${f#./}"
   done < <(find . -type f -print0) | LC_ALL=C sort >/t/elf
   diff <( (echo crcr; echo crcr-gui; bash /src/packaging/portable/build.sh --inside libraries) | LC_ALL=C sort) /t/elf || return 1
-  for f in README LICENSES/LGPL-3.0-only.txt LICENSES/GPL-3.0-only.txt LICENSES/qt-notices.txt; do
+  for f in LICENSE README LICENSES/LGPL-3.0-only.txt LICENSES/GPL-3.0-only.txt LICENSES/qt-notices.txt; do
     [[ -s $f ]] || { echo "$f is missing"; return 1; }
   done
   [[ $(readelf -d crcr-gui | grep -E 'R(UN)?PATH') == *'(RUNPATH)'*'[$ORIGIN/qt/lib]' ]] ||

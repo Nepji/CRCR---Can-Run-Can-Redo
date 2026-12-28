@@ -20,8 +20,7 @@ Name:           crcr
 Version:        %(cat %{_sourcedir}/VERSION)
 Release:        1%{?dist}
 Summary:        Turns a folder into a sandbox for Windows and Linux programs
-# The licence of the project itself is not chosen yet; no release until it is.
-License:        LicenseRef-Not-Chosen AND MIT AND (MIT OR Apache-2.0) AND (Unlicense OR MIT) AND (Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT)
+License:        GPL-3.0-or-later AND MIT AND (MIT OR Apache-2.0) AND (Unlicense OR MIT) AND (Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT)
 Source0:        crcr-%{version}.tar.gz
 Source1:        crcr-crates.tar
 Source2:        VERSION
@@ -65,8 +64,9 @@ install -Dm755 target/x86_64-unknown-linux-musl/release/crcr %{buildroot}%{_bind
 install -Dm755 %{_vpath_builddir}/crcr-gui %{buildroot}%{_bindir}/crcr-gui
 install -Dm644 data/dolphin/crcr.desktop %{buildroot}%{_datadir}/kio/servicemenus/crcr.desktop
 
-# Licences of the crates, and of Rust's library with musl's notice.
+# Licences of crcr, the crates, and Rust's library with musl's notice.
 licences=%{buildroot}%{_licensedir}/crcr
+install -Dm644 LICENSE "$licences/LICENSE"
 for crate in cargo-home/registry/src/*/*/; do
     to="$licences/$(basename "$crate")"
     mkdir -p "$to"
